@@ -6,6 +6,7 @@ Only folders named after another system, below a ThirdParty folder and larger th
 out. Smaller ones stay: some of the tools for Windows use files from folders called IOS or Mac.
 """
 import collections
+import html
 import os
 import re
 import subprocess
@@ -19,7 +20,7 @@ def read_list(path):
     size, files = {}, []
     with open(path, encoding="utf-8-sig") as lines:
         for line in lines:
-            value = dict(re.findall(r'(\w+)="([^"]*)"', line))
+            value = {key: html.unescape(text) for key, text in re.findall(r'(\w+)="([^"]*)"', line)}
             if "<File " in line:
                 files.append((value["Name"], value["Hash"]))
             elif "<Blob " in line:
