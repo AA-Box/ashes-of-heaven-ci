@@ -1,0 +1,33 @@
+# ashes-of-heaven-ci
+
+Builds Unreal Engine for Windows from Epic's source, so that
+[Ashes of Heaven](https://github.com/sarollahi/AshesOfHeaven) can be built for Windows on GitHub.
+
+There is no game code here, and no engine code either. Epic's source and the finished engine are in
+private repositories that only their owner can open, because only people who have accepted the
+Unreal Engine licence may have them. Nothing of them may get into the logs, the caches or the
+artifacts of this repository: those are public.
+
+## How it works
+
+Epic offers its engine ready-made for Linux, but not for Windows. The free Windows machines have
+four cores and stop after six hours, which is not enough to build it in one go. So `engine.yml`
+builds for five hours, puts what is finished into the private store and starts the next part on a
+new machine, until the engine is complete. That is needed once for every version of the engine.
+
+| File | What it does |
+|---|---|
+| `engine/get-source.sh` | fetches Epic's source and the files it depends on |
+| `engine/limited.ps1` | runs a build, shows how far it is and stops it when its time is over |
+| `engine/keep.sh` | puts the finished pieces into the private store and gets them back |
+| `.github/workflows/self-test.yml` | tries the last two without the engine |
+
+## The token
+
+`ENGINE_TOKEN` is a secret of the environment `engine`, which only the branch `main` can use. It is
+a fine-grained personal access token:
+
+- resource owner `AA-Box`, only the repositories `UnrealEngine` and `ashes-of-heaven-engine`
+- repository permission **Contents: Read and write**, nothing else
+
+Never add a `pull_request` trigger here.

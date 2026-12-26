@@ -1,0 +1,82 @@
+name: Self-test
+
+# Stops a small stand-in for the build half way, carries its pieces to another folder and finishes it
+# there. Uses no secrets.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resume:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Make a stand-in
+        run: |
+          for root in /d/one /d/two; do
+            mkdir -p $root/Engine/Source $root/Engine/Saved
+            for i in $(seq 40); do echo "$i" > "$root/Engine/Source/file $i.cpp"; done
+            sleep 1; touch $root/.source-ready; sleep 1
+          done
+          cat > /d/build.ps1 <<'EOF'
+          param([string] $Root, [switch] $Fail)
+          New-Item -ItemType Directory -Force "$Root/Engine/Intermediate" | Out-Null
+          $made = 0
+          foreach ($i in 1..40) {
+            $source = Get-Item "$Root/Engine/Source/file $i.cpp"
+            $object = Get-Item "$Root/Engine/Intermediate/file $i.obj" -ErrorAction SilentlyContinue
+            $time = if ($object) { @($object.LastWriteTimeUtc, $object.CreationTimeUtc | Sort-Object)[-1] }
+            if (-not $object -or $time -lt $source.LastWriteTimeUtc) { "made" > "$Root/Engine/Intermediate/file $i.obj"; $made++; Start-Sleep -Milliseconds 500 }
+            "[$i/40] Compile file $i.cpp"
+            if ($Fail -and $i -eq 5) { 'file 5.cpp(3): error C2065: something is wrong'; exit 6 }
+          }
+          "made $made" > "$Root/made.txt"
+          EOF
+      - name: The time is over half way
+        shell: pwsh
+        run: |
+          ./engine/limited.ps1 -Command 'pwsh -File D:\build.ps1 -Root D:/one' -Minutes 0.2 -EveryMinutes 0.05 -Log D:\one.log
+          if ($LASTEXITCODE -ne 3) { "::error::Expected 3, got $LASTEXITCODE"; exit 1 }
+          exit 0
+      - name: Carry the pieces to another folder
+        run: |
+          bash engine/keep.sh pack /d/one /d/parcel
+          bash engine/keep.sh unpack /d/parcel /d/two
+          list() { (cd "$1/Engine/Intermediate" && find . -type f -printf '%T@ %s %p\n' | sort -k3); }
+          diff <(list /d/one) <(list /d/two) && echo "Every piece has kept its time."
+          pieces="$(list /d/two | wc -l)"; echo "PIECES=$pieces" >> "$GITHUB_ENV"
+          (( pieces > 5 && pieces < 40 )) || { echo "::error::$pieces pieces is not half way."; exit 1; }
+      - name: Finish there, without starting over
+        shell: pwsh
+        run: |
+          ./engine/limited.ps1 -Command 'pwsh -File D:\build.ps1 -Root D:/two' -Minutes 5 -EveryMinutes 0.05 -Log D:\two.log -Root D:\two
+          if ($LASTEXITCODE -ne 0) { "::error::Expected 0, got $LASTEXITCODE"; exit 1 }
+          $made = Get-Content D:/two/made.txt
+          "$made, $env:PIECES came from the other folder"
+          if ($made -ne "made $(40 - $env:PIECES)") { '::error::It did not go on where it stopped.'; exit 1 }
+          exit 0
+      - name: The second parcel has the pieces of both
+        run: |
+          bash engine/keep.sh pack /d/two /d/parcel2
+          n="$(grep -c '\.obj$' /d/two/.made-by-the-build)"
+          [[ "$n" == 40 ]] || { echo "::error::$n of 40 pieces are in it."; exit 1; }
+          mkdir -p "/d/plain/sub folder"; echo x > "/d/plain/sub folder/a.txt"
+          bash engine/keep.sh pack /d/plain /d/parcel3 && bash engine/keep.sh unpack /d/parcel3 /d/plain2 && diff -r /d/plain /d/plain2
+      - name: A build that fails says why
+        shell: pwsh
+        run: |
+          $text = ./engine/limited.ps1 -Command 'pwsh -File D:\build.ps1 -Root D:/two -Fail' -Minutes 5 -Log D:\three.log
+          $code = $LASTEXITCODE
+          if ($code -ne 1 -or -not ($text -match 'C2065')) { "::error::Expected 1 and the reason, got $code"; $text; exit 1 }
+          'It does.'
+          exit 0

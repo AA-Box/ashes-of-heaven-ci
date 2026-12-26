@@ -1,0 +1,125 @@
+name: Unreal Engine for Windows
+
+# Builds the engine in parts of five hours. Every part starts the next one, until the engine is
+# finished and lies in the private store. Started by hand, once for every version of the engine.
+#
+# Never add a pull_request trigger: the token must stay out of reach of other people's code.
+run-name: Unreal Engine ${{ inputs.version }} for Windows, part ${{ inputs.part }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Tag of Epic's source
+        type: string
+        default: 5.8.4-release
+      part:
+        description: 1 starts from the beginning, a higher number goes on from the part before it
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+  actions: write # to start the next part
+
+concurrency:
+  group: engine-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  PART: ${{ inputs.part }}
+  LAST_PART: 14
+  # A machine is taken away after six hours. The rest of the time is for putting the pieces away.
+  MINUTES: 300
+
+jobs:
+  part:
+    name: Part ${{ inputs.part }}
+    # Four cores and 16 GB of memory, free for a public repository. It has Visual Studio 2022, which
+    # Unreal 5.8 wants, and about 145 GB free on D: and 80 GB on C:.
+    runs-on: windows-2022
+    environment: engine
+    timeout-minutes: 358
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: See what there is to do
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          [[ "$VERSION" =~ ^5\.[0-9]+\.[0-9]+-release$ && "$PART" =~ ^[0-9]+$ ]] || { echo "::error::Not a version and a part."; exit 1; }
+          [[ -n "$GH_TOKEN" ]] || { echo "::error::The secret ENGINE_TOKEN is missing, see README.md."; exit 1; }
+          gh api repos/AA-Box/UnrealEngine --silent || { echo "::error::ENGINE_TOKEN cannot read AA-Box/UnrealEngine."; exit 1; }
+          [[ "$(gh api repos/AA-Box/ashes-of-heaven-engine --jq .private)" == true ]] || { echo "::error::The store has to be private."; exit 1; }
+          if bash engine/keep.sh has "engine-$VERSION"; then
+            echo "::notice::The engine is already there."
+          else
+            echo "build=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch the source
+        if: steps.plan.outputs.build
+        env:
+          ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: bash engine/get-source.sh "$VERSION" /d/UE
+      - name: Fetch the pieces of the part before
+        if: steps.plan.outputs.build && inputs.part != '1'
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          bash engine/keep.sh fetch "unfinished-$VERSION-$((PART - 1))" /c/parcel
+          bash engine/keep.sh unpack /c/parcel /d/UE
+          rm -rf /c/parcel
+      - name: Build
+        id: build
+        if: steps.plan.outputs.build
+        shell: pwsh
+        run: |
+          $minutes = $env:MINUTES - ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $env:STARTED) / 60
+          Get-PSDrive C, D | ForEach-Object { '{0}: {1:N0} GB free' -f $_.Name, ($_.Free / 1GB) }
+          $command = 'D:\UE\Engine\Build\BatchFiles\RunUAT.bat BuildGraph -Script=Engine/Build/InstalledEngineBuild.xml "-Target=Make Installed Build Win64" -NoP4 ' +
+            '-set:HostPlatformOnly=true -set:WithDDC=false -set:GameConfigurations=Shipping -set:WithWin64NoPCH=false -set:Use2022Toolchain=true -set:BuiltDirectory=C:/UnrealEngine'
+          ./engine/limited.ps1 -Command $command -Minutes $minutes -Log D:\build.log -Root D:\UE
+          $code = $LASTEXITCODE
+          Get-PSDrive C, D | ForEach-Object { '{0}: {1:N0} GB free' -f $_.Name, ($_.Free / 1GB) }
+          if ($code -eq 0) { 'state=finished' >> $env:GITHUB_OUTPUT }
+          elseif ($code -eq 3) { 'state=unfinished' >> $env:GITHUB_OUTPUT }
+          else { exit 1 }
+      - name: Keep the build's own log, privately
+        if: always() && steps.build.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          store=AA-Box/ashes-of-heaven-engine
+          gh release view logs -R "$store" >/dev/null 2>&1 || gh release create logs -R "$store" --title logs --notes "What the builds printed." >/dev/null
+          zstd -q -f /d/build.log -o "build-$VERSION-$PART.log.zst"
+          gh release upload logs "build-$VERSION-$PART.log.zst" -R "$store" --clobber
+      - name: Put the pieces away and start the next part
+        if: steps.build.outputs.state == 'unfinished'
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+          HERE_TOKEN: ${{ github.token }}
+        run: |
+          (( PART < LAST_PART )) || { echo "::error::Not finished after $PART parts."; exit 1; }
+          rm -rf /c/UnrealEngine
+          bash engine/keep.sh pack /d/UE /c/parcel
+          bash engine/keep.sh send /c/parcel "unfinished-$VERSION-$PART"
+          bash engine/keep.sh forget "unfinished-$VERSION-$((PART - 1))"
+          GH_TOKEN="$HERE_TOKEN" gh workflow run engine.yml -R "$GITHUB_REPOSITORY" --ref main -f version="$VERSION" -f part="$((PART + 1))"
+      - name: Put the finished engine away
+        if: steps.build.outputs.state == 'finished'
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          rm -rf /d/UE
+          # Only for looking into a crash of the engine itself, and half of its size.
+          find /c/UnrealEngine/Windows -name '*.pdb' -delete
+          bash engine/keep.sh pack /c/UnrealEngine/Windows /d/parcel
+          bash engine/keep.sh send /d/parcel "engine-$VERSION"
+          bash engine/keep.sh forget "unfinished-$VERSION-$((PART - 1))"
+          echo "::notice::Unreal Engine $VERSION for Windows is ready."
