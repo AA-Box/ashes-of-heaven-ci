@@ -66,7 +66,9 @@ jobs:
         if: steps.plan.outputs.build
         env:
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
-        run: bash engine/get-source.sh "$VERSION" /d/UE
+        run: |
+          df -h /c /d | awk '{ print $1, $4 " free" }'
+          bash engine/get-source.sh "$VERSION" /d/UE
       - name: Fetch the pieces of the part before
         if: steps.plan.outputs.build && inputs.part != '1'
         env:
@@ -89,7 +91,7 @@ jobs:
           Get-PSDrive C, D | ForEach-Object { '{0}: {1:N0} GB free' -f $_.Name, ($_.Free / 1GB) }
           if ($code -eq 0) { 'state=finished' >> $env:GITHUB_OUTPUT }
           elseif ($code -eq 3) { 'state=unfinished' >> $env:GITHUB_OUTPUT }
-          else { exit 1 }
+          else { 'state=failed' >> $env:GITHUB_OUTPUT }
       - name: Keep the build's own log, privately
         if: always() && steps.build.outcome != 'skipped'
         env:
@@ -99,18 +101,23 @@ jobs:
           gh release view logs -R "$store" >/dev/null 2>&1 || gh release create logs -R "$store" --title logs --notes "What the builds printed." >/dev/null
           zstd -q -f /d/build.log -o "build-$VERSION-$PART.log.zst"
           gh release upload logs "build-$VERSION-$PART.log.zst" -R "$store" --clobber
-      - name: Put the pieces away and start the next part
-        if: steps.build.outputs.state == 'unfinished'
+      # After a failure too: once its cause is mended, the next part goes on from here.
+      - name: Put the pieces away
+        if: steps.build.outputs.state == 'unfinished' || steps.build.outputs.state == 'failed'
         env:
           GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
-          HERE_TOKEN: ${{ github.token }}
         run: |
-          (( PART < LAST_PART )) || { echo "::error::Not finished after $PART parts."; exit 1; }
           rm -rf /c/UnrealEngine
           bash engine/keep.sh pack /d/UE /c/parcel
           bash engine/keep.sh send /c/parcel "unfinished-$VERSION-$PART"
           bash engine/keep.sh forget "unfinished-$VERSION-$((PART - 1))"
-          GH_TOKEN="$HERE_TOKEN" gh workflow run engine.yml -R "$GITHUB_REPOSITORY" --ref main -f version="$VERSION" -f part="$((PART + 1))"
+      - name: Start the next part
+        if: steps.build.outputs.state == 'unfinished'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (( PART < LAST_PART )) || { echo "::error::Not finished after $PART parts."; exit 1; }
+          gh workflow run engine.yml -R "$GITHUB_REPOSITORY" --ref main -f version="$VERSION" -f part="$((PART + 1))"
       - name: Put the finished engine away
         if: steps.build.outputs.state == 'finished'
         env:
@@ -123,3 +130,8 @@ jobs:
           bash engine/keep.sh send /d/parcel "engine-$VERSION"
           bash engine/keep.sh forget "unfinished-$VERSION-$((PART - 1))"
           echo "::notice::Unreal Engine $VERSION for Windows is ready."
+      - name: Say that it failed
+        if: steps.build.outputs.state == 'failed'
+        run: |
+          echo "::error::The build failed. Its pieces are kept: mend the cause, then start part $((PART + 1))."
+          exit 1

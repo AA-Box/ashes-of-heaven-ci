@@ -80,3 +80,21 @@ jobs:
           if ($code -ne 1 -or -not ($text -match 'C2065')) { "::error::Expected 1 and the reason, got $code"; $text; exit 1 }
           'It does.'
           exit 0
+
+  machine:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: The machine has what Unreal Engine 5.8 wants
+        shell: pwsh
+        run: |
+          Get-PSDrive C, D | ForEach-Object { '{0}: {1:N0} GB free' -f $_.Name, ($_.Free / 1GB) }
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $studio = & "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -version '[17,18)' -property installationPath
+          $missing = 0
+          foreach ($path in @("$kits\Debuggers\x64\pdbcopy.exe", "$kits\Include\10.0.22621.0\um\windows.h",
+              "$studio\VC\Tools\MSVC\14.44.*\bin\Hostx64\x64\cl.exe", "$studio\MSBuild\Current\Bin\MSBuild.exe")) {
+            $found = @(Get-Item $path -ErrorAction SilentlyContinue)
+            if ($found) { "found    $($found[-1].FullName)" } else { "::error::missing  $path"; $missing++ }
+          }
+          exit $missing
