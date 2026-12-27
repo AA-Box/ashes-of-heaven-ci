@@ -4,7 +4,7 @@ name: Self-test
 # there. Uses no secrets.
 on:
   push:
-    branches: [main, mac]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
