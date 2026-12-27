@@ -12,8 +12,8 @@ artifacts of this repository: those are public.
 
 Epic offers its engine ready-made for Linux, but not for Windows or Mac. The free machines have
 four cores and stop after six hours, which is not enough to build it in one go. So `engine.yml`
-(Windows) and `engine-mac.yml` build for five hours, puts what is finished into the private store and starts the next part on a
-new machine, until the engine is complete. That is needed once for every version of the engine.
+(Windows) and `engine-mac.yml` build for five hours, put what is finished into the private store and
+start the next part on a new machine, until the engine is complete. That is needed once for every version of the engine.
 
 The Mac engine runs on Intel, like the free machine it is made on, and makes games for Apple's own
 processors.
