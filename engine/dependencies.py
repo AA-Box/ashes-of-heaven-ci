@@ -3,7 +3,7 @@
 Usage: dependencies.py <folder of the source>
 
 Only folders named after another system, below a ThirdParty folder and larger than 200 MB are left
-out. Smaller ones stay: some of the tools for Windows use files from folders called IOS or Mac.
+out. Smaller ones stay: some of the tools for one system use files from the folders of another.
 """
 import collections
 import html
@@ -12,7 +12,9 @@ import re
 import subprocess
 import sys
 
-OTHER_SYSTEMS = {"android", "ios", "tvos", "visionos", "mac", "linux", "linuxarm64", "linux64"}
+MAC = sys.platform == "darwin"
+OTHER_SYSTEMS = {"android", "ios", "tvos", "visionos", "linux", "linuxarm64", "linux64"}
+OTHER_SYSTEMS |= {"windows", "win64", "winarm64"} if MAC else {"mac"}
 LARGE = 200 << 20
 
 
@@ -44,7 +46,8 @@ def main(root):
         total[folder_for_another_system(name)] += size
     skipped = {folder for folder, size in total.items() if folder and size >= LARGE}
 
-    program = os.path.join(root, "Engine", "Binaries", "DotNET", "GitDependencies", "win-x64", "GitDependencies.exe")
+    program = os.path.join(root, "Engine", "Binaries", "DotNET", "GitDependencies",
+                           *(("osx-x64", "GitDependencies") if MAC else ("win-x64", "GitDependencies.exe")))
     done = subprocess.run(
         [program, "--force", "--threads=16", "--no-cache", *(f"--exclude=/{folder}" for folder in sorted(skipped))],
         cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")

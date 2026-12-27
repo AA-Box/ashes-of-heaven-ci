@@ -18,7 +18,20 @@ git -c credential.helper= -c 'credential.helper=!f() { echo username=token; echo
 cd "$ROOT"
 echo "Source: $(sed -n 's/.*"\(M[a-z]*Version\|PatchVersion\)": \([0-9]*\).*/\2/p' Engine/Build/Build.version | paste -sd.)"
 
-python "$HERE/dependencies.py" "$(cygpath -m "$ROOT")"
+if [[ "$(uname)" == Darwin ]]; then
+  python3 "$HERE/dependencies.py" "$ROOT"
+  # One kind of processor for each: the tools run on this machine, the game on the Macs of today.
+  # And no debug data.
+  recipe=Engine/Build/InstalledEngineBuild.xml
+  sed -i -e 's/Name="MacArchitectureArg" Value="[^"]*"/Name="MacArchitectureArg" Value="-architecture=x64"/' -e 's/-EnableDSYM/-nodebuginfo/' \
+    -e '/Target="UnrealGame" Platform="Mac"/s/Arguments="-precompile/Arguments="-architecture=arm64 -precompile/' "$recipe"
+  [[ "$(grep -c -- '-architecture=arm64 -precompile' "$recipe")" == 2 && "$(grep -c 'Value="-architecture=x64"' "$recipe")" == 1 ]] || { echo "::error::The recipe looks different in this version."; exit 1; }
+  # macOS gives a restored file its old date only. With an older date on the source, the pieces of
+  # earlier parts still count as newer.
+  find . -path ./.git -prune -o -type f -print0 | xargs -0 touch -t 202601010000
+else
+  python "$HERE/dependencies.py" "$(cygpath -m "$ROOT")"
+fi
 # Everything newer than this file is made by the build.
 sleep 2
 touch .source-ready

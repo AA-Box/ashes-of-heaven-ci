@@ -12,7 +12,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $end = (Get-Date).AddMinutes($Minutes)
-$process = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"$Command > `"$Log`" 2>&1`"" -PassThru -NoNewWindow
+if ($IsWindows) {
+  $process = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"$Command > `"$Log`" 2>&1`"" -PassThru -NoNewWindow
+} else {
+  Set-Content "$Log.sh" "exec > '$Log' 2>&1`n$Command"
+  $process = Start-Process -FilePath /bin/bash -ArgumentList "$Log.sh" -PassThru
+}
 $null = $process.Handle # without this the exit code is lost
 
 function Read-Log {
@@ -30,20 +35,29 @@ function Show-Progress {
   $line
   # The log of a running job cannot be read from outside, the status of a commit can.
   if ($env:GH_TOKEN) {
-    gh api "repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" -f state=pending -f "context=part $env:PART" `
+    gh api "repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" -f state=pending -f "context=$(if ($IsWindows) { '' } else { 'mac ' })part $env:PART" `
       -f "description=$($line.Substring(0, [Math]::Min(139, $line.Length)))" *> $null
   }
 }
 function Get-FreeRoom {
+  if (-not $IsWindows) { return [pscustomobject]@{ Name = 'disk'; Free = [IO.DriveInfo]::new('/').AvailableFreeSpace / 1GB } }
   Get-PSDrive C, D -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Free = $_.Free / 1GB } }
 }
 function Stop-Build {
-  taskkill /T /F /PID $process.Id | Out-Null
+  if ($IsWindows) {
+    taskkill /T /F /PID $process.Id | Out-Null
+  } else {
+    $children = @{}
+    /bin/ps -axo pid=,ppid= | ForEach-Object { $id, $parent = -split $_; $children[$parent] += @($id) }
+    $tree = @("$($process.Id)")
+    for ($i = 0; $i -lt $tree.Count; $i++) { if ($children[$tree[$i]]) { $tree += $children[$tree[$i]] } }
+    /bin/kill -9 $tree 2>&1 | Out-Null
+  }
   Start-Sleep -Seconds 5
   # A file that was being written just now may be only half there.
   if ($Root) {
     $recent = (Get-Date).AddMinutes(-2)
-    Get-ChildItem $Root -Recurse -File -Include *.obj, *.dll, *.exe, *.lib, *.pdb, *.pch, *.exp, *.res -ErrorAction SilentlyContinue |
+    Get-ChildItem $Root -Recurse -File -Include *.obj, *.dll, *.exe, *.lib, *.pdb, *.pch, *.exp, *.res, *.o, *.a, *.dylib, *.gch -ErrorAction SilentlyContinue |
       Where-Object { $_.LastWriteTime -gt $recent } | Remove-Item -Force -ErrorAction SilentlyContinue
   }
 }

@@ -1,0 +1,154 @@
+name: Unreal Engine for Mac
+
+# Builds the engine in parts of five hours. Every part starts the next one, until the engine is
+# finished and lies in the private store. Started by hand, once for every version of the engine.
+#
+# Never add a pull_request trigger: the token must stay out of reach of other people's code.
+run-name: Unreal Engine ${{ inputs.version }} for Mac, part ${{ inputs.part }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Tag of Epic's source
+        type: string
+        default: 5.8.4-release
+      part:
+        description: 1 starts from the beginning, a higher number goes on from the part before it
+        type: string
+        default: "1"
+      minutes:
+        description: When this part stops, counted from its start. Fewer than 300 to rehearse going on.
+        type: string
+        default: "300"
+
+permissions:
+  contents: read
+  actions: write # to start the next part
+  statuses: write # to show how far it is
+
+concurrency:
+  group: engine-mac-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  PART: ${{ inputs.part }}
+  LAST_PART: 14
+  XCODE: 26.1.1
+  # A machine is taken away after six hours. The rest of the time is for putting the pieces away.
+  MINUTES: ${{ inputs.minutes }}
+
+jobs:
+  part:
+    name: Part ${{ inputs.part }}
+    # Four cores and 14 GB of memory, free for a public repository. The newer Macs have only 7 GB,
+    # too little for Unreal. It has the Xcode that Unreal 5.8 wants, and about 100 GB free.
+    runs-on: macos-15-intel
+    environment: engine
+    timeout-minutes: 358
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Get the machine ready
+        run: |
+          # The scripts are written for the GNU tools.
+          brew install --quiet findutils gnu-sed gnu-tar coreutils gawk >/dev/null 2>&1
+          for tool in findutils gnu-sed gnu-tar coreutils gawk; do echo "$(brew --prefix "$tool")/libexec/gnubin" >> "$GITHUB_PATH"; done
+          sudo xcode-select -s "/Applications/Xcode_$XCODE.app"
+          sudo rm -rf /Library/Developer/CoreSimulator "$HOME/Library/Android" &
+          for app in /Applications/Xcode_*.app; do [[ "$(readlink -f "$app")" == "$(readlink -f "/Applications/Xcode_$XCODE.app")" ]] || sudo rm -rf "$app"; done
+          wait
+          xcodebuild -version | paste -sd' '
+      - name: See what there is to do
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          [[ "$VERSION" =~ ^5\.[0-9]+\.[0-9]+-release$ && "$PART" =~ ^[0-9]+$ && "$MINUTES" =~ ^[0-9]+$ ]] && (( MINUTES <= 300 )) || { echo "::error::Not a version, a part and at most 300 minutes."; exit 1; }
+          [[ -n "$GH_TOKEN" ]] || { echo "::error::The secret ENGINE_TOKEN is missing, see README.md."; exit 1; }
+          gh api repos/AA-Box/UnrealEngine --silent || { echo "::error::ENGINE_TOKEN cannot read AA-Box/UnrealEngine."; exit 1; }
+          [[ "$(gh api repos/AA-Box/ashes-of-heaven-engine --jq .private)" == true ]] || { echo "::error::The store has to be private."; exit 1; }
+          if bash engine/keep.sh has "engine-mac-$VERSION"; then
+            echo "::notice::The engine is already there."
+          else
+            echo "build=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch the source
+        if: steps.plan.outputs.build
+        env:
+          ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          df -h / | awk '{ print $1, $4 " free" }'
+          bash engine/get-source.sh "$VERSION" "$HOME/UE"
+      - name: Fetch the pieces of the part before
+        if: steps.plan.outputs.build && inputs.part != '1'
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          bash engine/keep.sh fetch "unfinished-mac-$VERSION-$((PART - 1))" "$HOME/parcel"
+          bash engine/keep.sh unpack "$HOME/parcel" "$HOME/UE"
+          rm -rf "$HOME/parcel"
+      - name: Build
+        id: build
+        if: steps.plan.outputs.build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # No debug data: it would not be kept anyway, and it filled the drive.
+          $minutes = $env:MINUTES - ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $env:STARTED) / 60
+          $command = "$HOME/UE/Engine/Build/BatchFiles/RunUAT.sh BuildGraph -Script=Engine/Build/InstalledEngineBuild.xml '-Target=Make Installed Build Mac' -NoP4 " +
+            "'-set:ExtraCompileArgsMac=-AllCores -DisableAdaptiveUnity' " +
+            "-set:HostPlatformOnly=true -set:WithDDC=false -set:GameConfigurations=Shipping -set:BuiltDirectory=$HOME/UnrealEngine"
+          ./engine/limited.ps1 -Command $command -Minutes $minutes -Log $HOME/build.log -Root $HOME/UE
+          $code = $LASTEXITCODE
+          if ($code -eq 0) { 'state=finished' >> $env:GITHUB_OUTPUT }
+          elseif ($code -eq 3) { 'state=unfinished' >> $env:GITHUB_OUTPUT }
+          else { 'state=failed' >> $env:GITHUB_OUTPUT }
+          exit 0 # otherwise the step ends with the code of the build, and the steps after it are skipped
+      - name: Keep the build's own log, privately
+        if: always() && steps.build.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          store=AA-Box/ashes-of-heaven-engine
+          gh release view logs -R "$store" >/dev/null 2>&1 || gh release create logs -R "$store" --title logs --notes "What the builds printed." >/dev/null
+          zstd -q -f "$HOME/build.log" -o "build-mac-$VERSION-$PART.log.zst"
+          gh release upload logs "build-mac-$VERSION-$PART.log.zst" -R "$store" --clobber
+      # After a failure too: once its cause is mended, the next part goes on from here.
+      - name: Put the pieces away
+        if: steps.build.outputs.state == 'unfinished' || steps.build.outputs.state == 'failed'
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          rm -rf "$HOME/UnrealEngine"
+          bash engine/keep.sh pack "$HOME/UE" "$HOME/parcel"
+          bash engine/keep.sh send "$HOME/parcel" "unfinished-mac-$VERSION-$PART"
+          bash engine/keep.sh forget "unfinished-mac-$VERSION-$((PART - 1))"
+      - name: Start the next part
+        if: steps.build.outputs.state == 'unfinished'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (( PART < LAST_PART )) || { echo "::error::Not finished after $PART parts."; exit 1; }
+          gh workflow run engine-mac.yml -R "$GITHUB_REPOSITORY" --ref main -f version="$VERSION" -f part="$((PART + 1))"
+      - name: Put the finished engine away
+        if: steps.build.outputs.state == 'finished'
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          rm -rf "$HOME/UE"
+          bash engine/keep.sh pack "$HOME/UnrealEngine/Mac" "$HOME/parcel"
+          bash engine/keep.sh send "$HOME/parcel" "engine-mac-$VERSION"
+          bash engine/keep.sh forget "unfinished-mac-$VERSION-$((PART - 1))"
+          echo "::notice::Unreal Engine $VERSION for Mac is ready."
+      - name: Say that it failed
+        if: steps.build.outputs.state == 'failed'
+        run: |
+          echo "::error::The build failed. Its pieces are kept: mend the cause, then start part $((PART + 1))."
+          exit 1

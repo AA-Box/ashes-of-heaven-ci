@@ -29,11 +29,11 @@ case "$1" in
     if [[ -f .source-ready ]]; then
       # Pieces from earlier parts are older than this machine's source, so they come from the list.
       touch -a "$LIST"
-      find . \( -path ./.git -o -path ./Engine/Saved -o -path ./LocalBuilds \) -prune -o -type f ! -name .source-ready ! -name "$LIST*" \
+      find . \( -path ./.git -o -path ./Engine/Saved -o -path ./LocalBuilds \) -prune -o \( -type f -o -type l \) ! -name .source-ready ! -name "$LIST*" \
         \( -newer .source-ready -printf 'new %p\n' -o -printf 'old %p\n' \) |
         awk -v list="$LIST" 'BEGIN { while ((getline line < list) > 0) kept[line] = 1 } { name = substr($0, 5) } $1 == "new" || name in kept { print name }' > "$LIST.new"
     else
-      find . -type f ! -name "$LIST*" -print > "$LIST.new"
+      find . \( -type f -o -type l \) ! -name "$LIST*" -print > "$LIST.new"
     fi
     mv "$LIST.new" "$LIST"
     # posix keeps the time of a file to a fraction of a second; the build compares these times.

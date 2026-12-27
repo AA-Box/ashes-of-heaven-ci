@@ -4,7 +4,7 @@ name: Self-test
 # there. Uses no secrets.
 on:
   push:
-    branches: [main]
+    branches: [main, mac]
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,15 @@ permissions:
 
 jobs:
   resume:
-    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { machine: windows-2022, folder: 'D:' }
+          - { machine: macos-15-intel, folder: /Users/runner }
+    runs-on: ${{ matrix.machine }}
+    env:
+      T: ${{ matrix.folder }}/try
     timeout-minutes: 15
     defaults:
       run:
@@ -21,14 +29,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Get the GNU tools
+        if: runner.os == 'macOS'
+        run: |
+          brew install --quiet findutils gnu-sed gnu-tar coreutils gawk >/dev/null 2>&1
+          for tool in findutils gnu-sed gnu-tar coreutils gawk; do echo "$(brew --prefix "$tool")/libexec/gnubin" >> "$GITHUB_PATH"; done
       - name: Make a stand-in
         run: |
-          for root in /d/one /d/two; do
+          mkdir -p "$T"
+          for root in "$T/one" "$T/two"; do
             mkdir -p $root/Engine/Source $root/Engine/Saved
             for i in $(seq 40); do echo "$i" > "$root/Engine/Source/file $i.cpp"; done
+            # As in get-source.sh
+            [[ "$RUNNER_OS" != macOS ]] || find $root -type f -print0 | xargs -0 touch -t 202601010000
             sleep 1; touch $root/.source-ready; sleep 1
           done
-          cat > /d/build.ps1 <<'EOF'
+          cat > $T/build.ps1 <<'EOF'
           param([string] $Root, [switch] $Fail)
           New-Item -ItemType Directory -Force "$Root/Engine/Intermediate" | Out-Null
           $made = 0
@@ -45,37 +61,37 @@ jobs:
       - name: The time is over half way
         shell: pwsh
         run: |
-          ./engine/limited.ps1 -Command 'pwsh -File D:\build.ps1 -Root D:/one' -Minutes 0.2 -EveryMinutes 0.05 -Log D:\one.log
+          ./engine/limited.ps1 -Command "pwsh -File $env:T/build.ps1 -Root $env:T/one" -Minutes 0.2 -EveryMinutes 0.05 -Log $env:T/one.log
           if ($LASTEXITCODE -ne 3) { "::error::Expected 3, got $LASTEXITCODE"; exit 1 }
           exit 0
       - name: Carry the pieces to another folder
         run: |
-          bash engine/keep.sh pack /d/one /d/parcel
-          bash engine/keep.sh unpack /d/parcel /d/two
+          bash engine/keep.sh pack $T/one $T/parcel
+          bash engine/keep.sh unpack $T/parcel $T/two
           list() { (cd "$1/Engine/Intermediate" && find . -type f -printf '%T@ %s %p\n' | sort -k3); }
-          diff <(list /d/one) <(list /d/two) && echo "Every piece has kept its time."
-          pieces="$(list /d/two | wc -l)"; echo "PIECES=$pieces" >> "$GITHUB_ENV"
+          diff <(list $T/one) <(list $T/two) && echo "Every piece has kept its time."
+          pieces="$(list $T/two | wc -l)"; echo "PIECES=$pieces" >> "$GITHUB_ENV"
           (( pieces > 5 && pieces < 40 )) || { echo "::error::$pieces pieces is not half way."; exit 1; }
       - name: Finish there, without starting over
         shell: pwsh
         run: |
-          ./engine/limited.ps1 -Command 'pwsh -File D:\build.ps1 -Root D:/two' -Minutes 5 -EveryMinutes 0.05 -Log D:\two.log -Root D:\two
+          ./engine/limited.ps1 -Command "pwsh -File $env:T/build.ps1 -Root $env:T/two" -Minutes 5 -EveryMinutes 0.05 -Log $env:T/two.log -Root $env:T/two
           if ($LASTEXITCODE -ne 0) { "::error::Expected 0, got $LASTEXITCODE"; exit 1 }
-          $made = Get-Content D:/two/made.txt
+          $made = Get-Content $env:T/two/made.txt
           "$made, $env:PIECES came from the other folder"
           if ($made -ne "made $(40 - $env:PIECES)") { '::error::It did not go on where it stopped.'; exit 1 }
           exit 0
       - name: The second parcel has the pieces of both
         run: |
-          bash engine/keep.sh pack /d/two /d/parcel2
-          n="$(grep -c '\.obj$' /d/two/.made-by-the-build)"
+          bash engine/keep.sh pack $T/two $T/parcel2
+          n="$(grep -c '\.obj$' $T/two/.made-by-the-build)"
           [[ "$n" == 40 ]] || { echo "::error::$n of 40 pieces are in it."; exit 1; }
-          mkdir -p "/d/plain/sub folder"; echo x > "/d/plain/sub folder/a.txt"
-          bash engine/keep.sh pack /d/plain /d/parcel3 && bash engine/keep.sh unpack /d/parcel3 /d/plain2 && diff -r /d/plain /d/plain2
+          mkdir -p "$T/plain/sub folder"; echo x > "$T/plain/sub folder/a.txt"
+          bash engine/keep.sh pack $T/plain $T/parcel3 && bash engine/keep.sh unpack $T/parcel3 $T/plain2 && diff -r $T/plain $T/plain2
       - name: A build that fails says why
         shell: pwsh
         run: |
-          $text = ./engine/limited.ps1 -Command 'pwsh -File D:\build.ps1 -Root D:/two -Fail' -Minutes 5 -Log D:\three.log
+          $text = ./engine/limited.ps1 -Command "pwsh -File $env:T/build.ps1 -Root $env:T/two -Fail" -Minutes 5 -Log $env:T/three.log
           $code = $LASTEXITCODE
           if ($code -ne 1 -or -not ($text -match 'C2065')) { "::error::Expected 1 and the reason, got $code"; $text; exit 1 }
           'It does.'
@@ -83,7 +99,7 @@ jobs:
       - name: A build that fills the drive is stopped in time
         shell: pwsh
         run: |
-          $text = ./engine/limited.ps1 -Command 'pwsh -File D:\build.ps1 -Root D:/one' -Minutes 5 -Log D:\four.log -KeepFree 100000
+          $text = ./engine/limited.ps1 -Command "pwsh -File $env:T/build.ps1 -Root $env:T/one" -Minutes 5 -Log $env:T/four.log -KeepFree 100000
           $code = $LASTEXITCODE
           if ($code -ne 1 -or -not ($text -match 'GB free, so the build was stopped')) { "::error::Expected 1 and the reason, got $code"; $text; exit 1 }
           'It is.'
@@ -106,3 +122,14 @@ jobs:
             if ($found) { "found    $($found[-1].FullName)" } else { "::error::missing  $path"; $missing++ }
           }
           exit $missing
+
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - name: The Mac has what Unreal Engine 5.8 wants
+        run: |
+          df -h / | awk '{ print $4 " free" }' | tail -1
+          echo "$(sysctl -n hw.ncpu) cores, $(( $(sysctl -n hw.memsize) / 1073741824 )) GB of memory, macOS $(sw_vers -productVersion)"
+          DEVELOPER_DIR=/Applications/Xcode_26.1.1.app xcodebuild -version | paste -sd' ' -
+          DEVELOPER_DIR=/Applications/Xcode_26.1.1.app xcrun --sdk macosx clang --version | head -1
