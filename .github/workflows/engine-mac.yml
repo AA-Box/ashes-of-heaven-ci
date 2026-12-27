@@ -55,14 +55,11 @@ jobs:
           persist-credentials: false
       - name: Get the machine ready
         run: |
-          # The scripts are written for the GNU tools.
-          brew install --quiet findutils gnu-sed gnu-tar coreutils gawk >/dev/null 2>&1
-          for tool in findutils gnu-sed gnu-tar coreutils gawk; do echo "$(brew --prefix "$tool")/libexec/gnubin" >> "$GITHUB_PATH"; done
           sudo xcode-select -s "/Applications/Xcode_$XCODE.app"
           sudo rm -rf /Library/Developer/CoreSimulator "$HOME/Library/Android" &
           for app in /Applications/Xcode_*.app; do [[ "$(readlink -f "$app")" == "$(readlink -f "/Applications/Xcode_$XCODE.app")" ]] || sudo rm -rf "$app"; done
           wait
-          xcodebuild -version | paste -sd' '
+          xcodebuild -version | paste -sd' ' -
       - name: See what there is to do
         id: plan
         env:

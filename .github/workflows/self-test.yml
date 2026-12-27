@@ -29,11 +29,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Get the GNU tools
-        if: runner.os == 'macOS'
-        run: |
-          brew install --quiet findutils gnu-sed gnu-tar coreutils gawk >/dev/null 2>&1
-          for tool in findutils gnu-sed gnu-tar coreutils gawk; do echo "$(brew --prefix "$tool")/libexec/gnubin" >> "$GITHUB_PATH"; done
       - name: Make a stand-in
         run: |
           mkdir -p "$T"
@@ -68,7 +63,8 @@ jobs:
         run: |
           bash engine/keep.sh pack $T/one $T/parcel
           bash engine/keep.sh unpack $T/parcel $T/two
-          list() { (cd "$1/Engine/Intermediate" && find . -type f -printf '%T@ %s %p\n' | sort -k3); }
+          python="$(command -v python3 || command -v python)"
+          list() { (cd "$1/Engine/Intermediate" && "$python" -c 'import os; [print(os.stat(p).st_mtime_ns, os.path.getsize(p), p) for p in sorted(os.path.join(d, f) for d, _, fs in os.walk(".") for f in fs)]'); }
           diff <(list $T/one) <(list $T/two) && echo "Every piece has kept its time."
           pieces="$(list $T/two | wc -l)"; echo "PIECES=$pieces" >> "$GITHUB_ENV"
           (( pieces > 5 && pieces < 40 )) || { echo "::error::$pieces pieces is not half way."; exit 1; }

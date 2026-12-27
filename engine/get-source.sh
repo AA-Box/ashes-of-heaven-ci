@@ -16,14 +16,14 @@ trap 'tail -5 "$LOG"' ERR
 git -c credential.helper= -c 'credential.helper=!f() { echo username=token; echo "password=$ENGINE_TOKEN"; }; f' \
   clone --quiet --depth 1 --branch "$TAG" https://github.com/AA-Box/UnrealEngine.git "$ROOT" >"$LOG" 2>&1
 cd "$ROOT"
-echo "Source: $(sed -n 's/.*"\(M[a-z]*Version\|PatchVersion\)": \([0-9]*\).*/\2/p' Engine/Build/Build.version | paste -sd.)"
+echo "Source: $(sed -n -E 's/.*"(M[a-z]*Version|PatchVersion)": ([0-9]*).*/\2/p' Engine/Build/Build.version | paste -sd. -)"
 
 if [[ "$(uname)" == Darwin ]]; then
   python3 "$HERE/dependencies.py" "$ROOT"
   # One kind of processor for each: the tools run on this machine, the game on the Macs of today.
   # And no debug data.
   recipe=Engine/Build/InstalledEngineBuild.xml
-  sed -i -e 's/Name="MacArchitectureArg" Value="[^"]*"/Name="MacArchitectureArg" Value="-architecture=x64"/' -e 's/-EnableDSYM/-nodebuginfo/' \
+  sed -i '' -e 's/Name="MacArchitectureArg" Value="[^"]*"/Name="MacArchitectureArg" Value="-architecture=x64"/' -e 's/-EnableDSYM/-nodebuginfo/' \
     -e '/Target="UnrealGame" Platform="Mac"/s/Arguments="-precompile/Arguments="-architecture=arm64 -precompile/' "$recipe"
   [[ "$(grep -c -- '-architecture=arm64 -precompile' "$recipe")" == 2 && "$(grep -c 'Value="-architecture=x64"' "$recipe")" == 1 ]] || { echo "::error::The recipe looks different in this version."; exit 1; }
   # macOS gives a restored file its old date only. With an older date on the source, the pieces of

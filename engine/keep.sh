@@ -12,6 +12,15 @@ set -euo pipefail
 STORE="${STORE:-AA-Box/ashes-of-heaven-engine}"
 LIST=.made-by-the-build
 PART=1900M
+if [[ "$(uname)" == Darwin ]]; then
+  # A Mac comes with other versions of these two.
+  tar() { gtar "$@"; }
+  sha256sum() { shasum -a 256 "$@"; }
+fi
+
+pieces() { # pieces <conditions...>: the files below this folder that do not belong to git or to a log
+  find . \( -path ./.git -o -path ./Engine/Saved -o -path ./LocalBuilds \) -prune -o \( -type f -o -type l \) ! -name .source-ready ! -name "$LIST*" "$@" -print
+}
 
 again() { # again <command...>: a hiccup of the network must not cost five hours of work
   local try
@@ -29,8 +38,7 @@ case "$1" in
     if [[ -f .source-ready ]]; then
       # Pieces from earlier parts are older than this machine's source, so they come from the list.
       touch -a "$LIST"
-      find . \( -path ./.git -o -path ./Engine/Saved -o -path ./LocalBuilds \) -prune -o \( -type f -o -type l \) ! -name .source-ready ! -name "$LIST*" \
-        \( -newer .source-ready -printf 'new %p\n' -o -printf 'old %p\n' \) |
+      { pieces -newer .source-ready | sed 's/^/new /'; pieces ! -newer .source-ready | sed 's/^/old /'; } |
         awk -v list="$LIST" 'BEGIN { while ((getline line < list) > 0) kept[line] = 1 } { name = substr($0, 5) } $1 == "new" || name in kept { print name }' > "$LIST.new"
     else
       find . \( -type f -o -type l \) ! -name "$LIST*" -print > "$LIST.new"
