@@ -23,6 +23,7 @@ processors.
 | `engine/get-source.sh` | fetches Epic's source and the files it depends on |
 | `engine/limited.ps1` | runs a build, shows how far it is and stops it when its time is over |
 | `engine/keep.sh` | puts the finished pieces into the private store and gets them back |
+| `engine/pieces.py` | lists the files the build has made |
 | `.github/workflows/self-test.yml` | tries the last two without the engine |
 
 ## The token
