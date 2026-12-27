@@ -26,7 +26,13 @@ function Show-Progress {
   $count = $lines | Select-String -Pattern '\[(\d+)/(\d+)\]' | Select-Object -Last 1
   $where = if ($count) { $count.Matches[0].Value } else { 'starting' }
   $free = (Get-FreeRoom | ForEach-Object { '{0}: {1:N0} GB' -f $_.Name, $_.Free }) -join ', '
-  "{0:HH:mm} {1} {2} (free {3})" -f (Get-Date), $where, $(if ($step) { $step.Line.Trim() } else { '' }), $free
+  $line = "{0:HH:mm} {1} {2} (free {3})" -f (Get-Date), $where, $(if ($step) { $step.Line.Trim() } else { '' }), $free
+  $line
+  # The log of a running job cannot be read from outside, the status of a commit can.
+  if ($env:GH_TOKEN) {
+    gh api "repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" -f state=pending -f "context=part $env:PART" `
+      -f "description=$($line.Substring(0, [Math]::Min(139, $line.Length)))" *> $null
+  }
 }
 function Get-FreeRoom {
   Get-PSDrive C, D -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Free = $_.Free / 1GB } }
