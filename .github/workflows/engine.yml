@@ -16,6 +16,10 @@ on:
         description: 1 starts from the beginning, a higher number goes on from the part before it
         type: string
         default: "1"
+      minutes:
+        description: When this part stops, counted from its start. Fewer than 300 to rehearse going on.
+        type: string
+        default: "300"
 
 permissions:
   contents: read
@@ -30,7 +34,7 @@ env:
   PART: ${{ inputs.part }}
   LAST_PART: 14
   # A machine is taken away after six hours. The rest of the time is for putting the pieces away.
-  MINUTES: 300
+  MINUTES: ${{ inputs.minutes }}
 
 jobs:
   part:
@@ -53,7 +57,7 @@ jobs:
           GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
         run: |
           echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
-          [[ "$VERSION" =~ ^5\.[0-9]+\.[0-9]+-release$ && "$PART" =~ ^[0-9]+$ ]] || { echo "::error::Not a version and a part."; exit 1; }
+          [[ "$VERSION" =~ ^5\.[0-9]+\.[0-9]+-release$ && "$PART" =~ ^[0-9]+$ && "$MINUTES" =~ ^[0-9]+$ ]] && (( MINUTES <= 300 )) || { echo "::error::Not a version, a part and at most 300 minutes."; exit 1; }
           [[ -n "$GH_TOKEN" ]] || { echo "::error::The secret ENGINE_TOKEN is missing, see README.md."; exit 1; }
           gh api repos/AA-Box/UnrealEngine --silent || { echo "::error::ENGINE_TOKEN cannot read AA-Box/UnrealEngine."; exit 1; }
           [[ "$(gh api repos/AA-Box/ashes-of-heaven-engine --jq .private)" == true ]] || { echo "::error::The store has to be private."; exit 1; }
@@ -82,9 +86,11 @@ jobs:
         if: steps.plan.outputs.build
         shell: pwsh
         run: |
+          # No debug data: it would not be kept anyway, and it filled the drive.
           $minutes = $env:MINUTES - ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $env:STARTED) / 60
           Get-PSDrive C, D | ForEach-Object { '{0}: {1:N0} GB free' -f $_.Name, ($_.Free / 1GB) }
           $command = 'D:\UE\Engine\Build\BatchFiles\RunUAT.bat BuildGraph -Script=Engine/Build/InstalledEngineBuild.xml "-Target=Make Installed Build Win64" -NoP4 ' +
+            '"-set:ExtraCompileArgs=-nodebuginfo -AllCores -DisableAdaptiveUnity" ' +
             '-set:HostPlatformOnly=true -set:WithDDC=false -set:GameConfigurations=Shipping -set:WithWin64NoPCH=false -set:Use2022Toolchain=true -set:BuiltDirectory=C:/UnrealEngine'
           ./engine/limited.ps1 -Command $command -Minutes $minutes -Log D:\build.log -Root D:\UE
           $code = $LASTEXITCODE
@@ -92,6 +98,7 @@ jobs:
           if ($code -eq 0) { 'state=finished' >> $env:GITHUB_OUTPUT }
           elseif ($code -eq 3) { 'state=unfinished' >> $env:GITHUB_OUTPUT }
           else { 'state=failed' >> $env:GITHUB_OUTPUT }
+          exit 0 # otherwise the step ends with the code of the build, and the steps after it are skipped
       - name: Keep the build's own log, privately
         if: always() && steps.build.outcome != 'skipped'
         env:

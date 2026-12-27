@@ -80,6 +80,14 @@ jobs:
           if ($code -ne 1 -or -not ($text -match 'C2065')) { "::error::Expected 1 and the reason, got $code"; $text; exit 1 }
           'It does.'
           exit 0
+      - name: A build that fills the drive is stopped in time
+        shell: pwsh
+        run: |
+          $text = ./engine/limited.ps1 -Command 'pwsh -File D:\build.ps1 -Root D:/one' -Minutes 5 -Log D:\four.log -KeepFree 100000
+          $code = $LASTEXITCODE
+          if ($code -ne 1 -or -not ($text -match 'GB free, so the build was stopped')) { "::error::Expected 1 and the reason, got $code"; $text; exit 1 }
+          'It is.'
+          exit 0
 
   machine:
     runs-on: windows-2022
