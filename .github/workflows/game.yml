@@ -49,6 +49,10 @@ jobs:
           persist-credentials: false
       - name: Fetch the game
         run: git clone --quiet --depth 1 --branch "$BRANCH" "$GAME" /d/game && git -C /d/game log -1 --format='%h %s'
+      - name: Fetch the Teuthisan
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: bash /d/game/Scripts/ci/fetch-teuthisan.sh
       - name: Fetch the engine
         env:
           GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
@@ -164,6 +168,10 @@ jobs:
           df -h / | awk '{ print $1, $4 " free" }'
       - name: Fetch the game
         run: git clone --quiet --depth 1 --branch "$BRANCH" "$GAME" "$HOME/game" && git -C "$HOME/game" log -1 --format='%h %s'
+      - name: Fetch the Teuthisan
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: bash "$HOME/game/Scripts/ci/fetch-teuthisan.sh"
       - name: Fetch the engine
         env:
           GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
