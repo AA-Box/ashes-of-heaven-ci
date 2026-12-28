@@ -166,21 +166,22 @@ jobs:
           exit 0
       - name: A build that fills the drive gets more room and goes on
         run: |
-          New-Item -ItemType Directory -Force D:/room/b | Out-Null
-          Set-Content D:/room/build.ps1 @'
+          New-Item -ItemType Directory -Force C:/room/b | Out-Null
+          Set-Content C:/room/build.ps1 @'
           foreach ($i in 1..12) {
             "[$i/12] Compile SharedPCH.$i.cpp"
-            if (Test-Path "D:/room/b/$i.pch") { continue }
-            $file = [IO.File]::Create("D:/room/b/$i.part"); $some = [byte[]]::new(1MB)
+            if (Test-Path "C:/room/b/$i.pch") { continue }
+            $file = [IO.File]::Create("C:/room/b/$i.part"); $some = [byte[]]::new(1MB)
             1..300 | ForEach-Object { $some[$_] = 7; $file.Write($some) }; $file.Close()
-            Move-Item "D:/room/b/$i.part" "D:/room/b/$i.pch"; Start-Sleep -Milliseconds 500
+            Move-Item "C:/room/b/$i.part" "C:/room/b/$i.pch"
+            (Get-Item "C:/room/b/$i.pch").LastWriteTime = (Get-Date).AddHours(-1); Start-Sleep -Milliseconds 500
           }
           '@
-          $keep = [Math]::Floor((Get-PSDrive D).Free / 1GB) - 1.5
-          $text = ./engine/limited.ps1 -Command 'pwsh -File D:/room/build.ps1' -Minutes 8 -Log D:/room.log -Root D:/room -KeepFree $keep -AtLeast 0.8 -Enough ($keep + 1)
+          $keep = [Math]::Floor((Get-PSDrive C).Free / 1GB) - 1.5
+          $text = ./engine/limited.ps1 -Command 'pwsh -File C:/room/build.ps1' -Minutes 8 -Log C:/room.log -Root C:/room -KeepFree $keep -AtLeast 0.8 -Enough ($keep + 1)
           $code = $LASTEXITCODE; $text
           if ($code -ne 0 -or -not ($text -match 'more room now')) { "::error::Expected 0 with more room, got $code"; exit 1 }
-          if (@(Get-ChildItem D:/room/b/*.pch).Count -ne 12) { '::error::Files are missing.'; exit 1 }
+          if (@(Get-ChildItem C:/room/b/*.pch).Count -ne 12) { '::error::Files are missing.'; exit 1 }
           'It does.'
           exit 0
 
