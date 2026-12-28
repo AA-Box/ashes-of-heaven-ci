@@ -1,7 +1,8 @@
 # Runs a build and stops it when its time is over. Shows how far it is, not what it prints: the log
 # of this repository is public. Ends with 0 when the build is finished, 3 when its time was over and
-# 1 when it failed. A drive that is nearly full counts as a failure, while there is still room to
-# put the pieces away. On a Mac, Unreal's build accelerator crashes or stands still once in a few
+# 1 when it failed. On Windows, a drive that is nearly full is squeezed (squeeze.ps1) and the build
+# goes on. When that does not help, it counts as a failure, while there is still room to put the
+# pieces away. On a Mac, Unreal's build accelerator crashes or stands still once in a few
 # thousand steps: then the build is started again and goes on from there, from the second time on with
 # the other command, if there is one. Which programs were running is noted in the log.
 param(
@@ -10,6 +11,8 @@ param(
   [Parameter(Mandatory)] [string] $Log,
   [string] $Root = '',
   [double] $KeepFree = 6,
+  [double] $Enough = 30,
+  [double] $AtLeast = 4,
   [double] $EveryMinutes = 5,
   [int] $Again = 5,
   [string] $Otherwise = '',
@@ -67,6 +70,9 @@ function Resume-Build {
   "The build goes on, $($script:Again) more tries are left."
   Start-Build
 }
+function Get-MoreRoom {
+  if ($IsWindows -and $Root) { & "$PSScriptRoot/squeeze.ps1" -Root $Root -Enough $Enough }
+}
 function Stop-Build {
   $running = if ($IsWindows) {
     Get-CimInstance Win32_Process | Sort-Object CreationDate |
@@ -95,6 +101,7 @@ function Remove-HalfWritten {
 }
 
 $tries = 0
+Get-MoreRoom
 Start-Build
 $next = (Get-Date).AddMinutes($EveryMinutes)
 while ($true) {
@@ -122,8 +129,15 @@ while ($true) {
   }
   if (Get-FreeRoom | Where-Object { $_.Free -lt $KeepFree }) {
     Show-Progress
-    "::error::Less than $KeepFree GB free, so the build was stopped."
     Stop-Build
+    Get-MoreRoom
+    # Without a good deal more room it would only stop again.
+    if (-not (Get-FreeRoom | Where-Object { $_.Free -lt $KeepFree + $AtLeast })) {
+      'There is more room now, so the build goes on.'
+      Start-Build
+      continue
+    }
+    "::error::Less than $KeepFree GB free, so the build was stopped."
     exit 1
   }
   if ($Again -gt 0 -and (Test-Still)) {

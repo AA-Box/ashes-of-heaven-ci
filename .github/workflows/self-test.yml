@@ -131,6 +131,59 @@ jobs:
           'It is.'
           exit 0
 
+  room:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: A squeezed header is the same file, only smaller
+        run: |
+          New-Item -ItemType Directory -Force D:/room/a | Out-Null; Set-Location D:/room/a
+          Set-Content p.h "#include <windows.h>`n#include <vector>`n#include <string>`n#include <map>`n#include <regex>`n#include <filesystem>"
+          Set-Content p.cpp '#include "p.h"'
+          Set-Content u.cpp "#include `"p.h`"`nint main() { std::map<int, std::string> m; m[1] = `"one`"; return (int)m[1].size() - 3; }"
+          $bat = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -find 'VC\Auxiliary\Build\vcvars64.bat'
+          cmd /c "`"$bat`" >nul && cl /nologo /std:c++20 /EHsc /c /Ycp.h /Fpp.pch p.cpp"
+          1..12 | ForEach-Object { Copy-Item p.pch "p$_.pch" }
+          (Get-Item p.pch).LastWriteTimeUtc = [DateTime]::new(2026, 1, 2, 3, 4, 5).AddTicks(1234567)
+          $ticks = (Get-Item p.pch).LastWriteTimeUtc.Ticks; $hash = (Get-FileHash p.pch).Hash; $length = (Get-Item p.pch).Length
+          $free = (Get-PSDrive D).Free
+          & "$env:GITHUB_WORKSPACE/engine/squeeze.ps1" -Root D:/room -Enough 100000
+          Start-Sleep 3
+          "The header has $([int]($length / 1MB)) MB, thirteen of them gave back $([int](((Get-PSDrive D).Free - $free) / 1MB)) MB."
+          if ((Get-PSDrive D).Free - $free -lt 13 * $length / 3) { '::error::That is not much.'; exit 1 }
+          $now = Get-Item p.pch
+          if ($now.LastWriteTimeUtc.Ticks -ne $ticks -or $now.Length -ne $length -or (Get-FileHash p.pch).Hash -ne $hash) { '::error::It is a different file now.'; exit 1 }
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          & "$env:GITHUB_WORKSPACE/engine/squeeze.ps1" -Root D:/room -Enough 100000
+          "The second time took $([int]$clock.ElapsedMilliseconds) ms."
+          cmd /c "`"$bat`" >nul && cl /nologo /std:c++20 /EHsc /Yup.h /Fpp.pch u.cpp p.obj /Feu.exe && u.exe"
+          if ($LASTEXITCODE -ne 0) { '::error::The compiler cannot use it any more.'; exit 1 }
+          'The compiler can still use it.'
+          exit 0
+      - name: A build that fills the drive gets more room and goes on
+        run: |
+          New-Item -ItemType Directory -Force D:/room/b | Out-Null
+          Set-Content D:/room/build.ps1 @'
+          foreach ($i in 1..12) {
+            "[$i/12] Compile SharedPCH.$i.cpp"
+            if (Test-Path "D:/room/b/$i.pch") { continue }
+            $file = [IO.File]::Create("D:/room/b/$i.part"); $some = [byte[]]::new(1MB)
+            1..300 | ForEach-Object { $some[$_] = 7; $file.Write($some) }; $file.Close()
+            Move-Item "D:/room/b/$i.part" "D:/room/b/$i.pch"; Start-Sleep -Milliseconds 500
+          }
+          '@
+          $keep = [Math]::Floor((Get-PSDrive D).Free / 1GB) - 1.5
+          $text = ./engine/limited.ps1 -Command 'pwsh -File D:/room/build.ps1' -Minutes 8 -Log D:/room.log -Root D:/room -KeepFree $keep -AtLeast 0.8 -Enough ($keep + 1)
+          $code = $LASTEXITCODE; $text
+          if ($code -ne 0 -or -not ($text -match 'more room now')) { "::error::Expected 0 with more room, got $code"; exit 1 }
+          if (@(Get-ChildItem D:/room/b/*.pch).Count -ne 12) { '::error::Files are missing.'; exit 1 }
+          'It does.'
+          exit 0
+
   machine:
     runs-on: windows-2022
     timeout-minutes: 15

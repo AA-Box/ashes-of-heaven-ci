@@ -22,6 +22,7 @@ processors.
 |---|---|
 | `engine/get-source.sh` | fetches Epic's source and the files it depends on |
 | `engine/limited.ps1` | runs a build, shows how far it is and stops it when its time is over |
+| `engine/squeeze.ps1` | makes room on a full Windows drive: big files of the build are stored compressed |
 | `engine/keep.sh` | puts the finished pieces into the private store and gets them back |
 | `engine/pieces.py` | tells what the build has made from what was there before |
 | `.github/workflows/self-test.yml` | tries the last two without the engine |
