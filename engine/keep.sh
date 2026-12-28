@@ -12,12 +12,9 @@ set -euo pipefail
 STORE="${STORE:-AA-Box/ashes-of-heaven-engine}"
 LIST=.made-by-the-build
 HERE="$(cd "$(dirname "$0")" && pwd)"
-PART=1900M
-if [[ "$(uname)" == Darwin ]]; then
-  # A Mac comes with other versions of these two.
-  tar() { gtar "$@"; }
-  sha256sum() { shasum -a 256 "$@"; }
-fi
+PART=1900000000 # a file of a release has to stay under 2 GB
+PYTHON="$(command -v python3 || command -v python)"
+native() { if [[ "$(uname)" == MINGW* ]]; then cygpath -m "$1"; else echo "$1"; fi; }
 
 again() { # again <command...>: a hiccup of the network must not cost five hours of work
   local try
@@ -33,21 +30,18 @@ case "$1" in
     root="$2"; mkdir -p "$3"; parcel="$(cd "$3" && pwd)"
     cd "$root"
     if [[ -f .source-ready ]]; then
-      "$(command -v python3 || command -v python)" "$HERE/pieces.py" list . "$LIST"
+      "$PYTHON" "$HERE/pieces.py" list . "$LIST"
     else
       find . \( -type f -o -type l \) ! -name "$LIST*" -print > "$LIST.new"
     fi
     mv "$LIST.new" "$LIST"
     echo "$(date +%T) Found $(wc -l < "$LIST") files."
-    # posix keeps the time of a file to a fraction of a second; the build compares these times.
-    tar --format=posix -cf - --verbatim-files-from -T "$LIST" "$LIST" | zstd -q -T0 -3 | (cd "$parcel" && split -b "$PART" -d -a 3 - part.)
-    (cd "$parcel" && sha256sum part.* > contents.txt)
+    "$PYTHON" "$HERE/pieces.py" pack . "$LIST" "$(native "$parcel")" "$PART"
     echo "$(date +%T) Packed them into $(ls "$parcel"/part.* | wc -l) parts, $(du -sm "$parcel" | cut -f1) MB."
     ;;
   unpack)
     parcel="$(cd "$2" && pwd)"; mkdir -p "$3"; cd "$3"
-    (cd "$parcel" && sha256sum --quiet -c contents.txt)
-    cat "$parcel"/part.* | zstd -q -d | tar -xf -
+    "$PYTHON" "$HERE/pieces.py" unpack "$(native "$parcel")" .
     echo "$(date +%T) Unpacked $(wc -l < "$LIST") files."
     # The first parcels went without the files that keep an old date, and Unreal's own build tools have
     # many of them. Without these notes Unreal builds the tools again.

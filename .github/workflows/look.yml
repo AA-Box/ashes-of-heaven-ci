@@ -88,6 +88,8 @@ jobs:
           small > "$look/after.tar"
           echo "Unreal rewrote $(wc -l < "$look/written.txt") files. Its reasons, counted:"
           grep -ohE "is newer than the last execution|was produced by outdated attributes|Produced item .* doesn't exist|Prerequisite .* doesn't exist|Dependency .* doesn't exist|Missing dependency list file" "$look/why.txt" | sed -E "s/(item|Prerequisite|Dependency) .* doesn't/\1 doesn't/" | sort | uniq -c || true
+      - name: Pack them again, to see how long it takes
+        run: bash engine/keep.sh pack "$ROOT" "$ROOT-parcel"
       - name: Keep the answer, privately
         env:
           GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
