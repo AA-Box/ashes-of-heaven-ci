@@ -1,13 +1,14 @@
-"""Lists what the build has made in a source folder, for keep.sh.
+"""Tells what the build has made in a source folder, for keep.sh.
 
-Usage: pieces.py <folder> <list>
+Usage: pieces.py mark <folder>          notes every file of the source, before the build
+       pieces.py list <folder> <list>   lists every file that is new or has changed since then
 
-New is what is newer than .source-ready. Pieces from earlier parts are older than this machine's
-source, so they are kept when the old list names them. The new list replaces the old one.
+The date of a file alone does not tell: the build copies some files with the date they had.
 """
 import os
 import sys
 
+NOTES = ".source-ready"
 LEAVE_OUT = {".git", "Engine/Saved", "LocalBuilds"}
 
 
@@ -22,26 +23,32 @@ def files(root):
                     if name not in LEAVE_OUT:
                         folders.append(name)
                 else:
-                    yield name, entry
+                    info = entry.stat(follow_symlinks=False)
+                    yield name, f"{info.st_mtime_ns} {info.st_size}"
 
 
-def main(root, list_name):
-    path = os.path.join(root, list_name)
-    kept = set()
-    if os.path.exists(path):
-        with open(path, encoding="utf-8", errors="surrogateescape") as old:
-            kept = set(old.read().splitlines())
-    ready = os.stat(os.path.join(root, ".source-ready")).st_mtime_ns
-    names = []
-    for name, entry in files(root):
-        base = name.rsplit("/", 1)[-1]
-        if base == ".source-ready" or base.startswith(list_name):
-            continue
-        if f"./{name}" in kept or entry.stat(follow_symlinks=False).st_mtime_ns > ready:
-            names.append(f"./{name}\n")
-    with open(path + ".new", "w", encoding="utf-8", errors="surrogateescape", newline="\n") as new:
-        new.writelines(sorted(names))
+def opened(path, mode):
+    return open(path, mode, encoding="utf-8", errors="surrogateescape", newline="\n")
+
+
+def mark(root):
+    notes = [f"{state} {name}\n" for name, state in files(root) if name != NOTES]
+    with opened(os.path.join(root, NOTES), "w") as file:
+        file.writelines(notes)
+    print(f"Noted {len(notes)} files of the source.")
+
+
+def list_new(root, list_name):
+    source = {}
+    with opened(os.path.join(root, NOTES), "r") as file:
+        for line in file:
+            date, size, name = line.rstrip("\n").split(" ", 2)
+            source[name] = f"{date} {size}"
+    names = [f"./{name}\n" for name, state in files(root)
+             if name != NOTES and not name.startswith(list_name) and source.get(name) != state]
+    with opened(os.path.join(root, list_name + ".new"), "w") as file:
+        file.writelines(sorted(names))
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    {"mark": mark, "list": list_new}[sys.argv[1]](*sys.argv[2:])

@@ -35,9 +35,10 @@ jobs:
           for root in "$T/one" "$T/two"; do
             mkdir -p $root/Engine/Source $root/Engine/Saved
             for i in $(seq 40); do echo "$i" > "$root/Engine/Source/file $i.cpp"; done
+            echo "as Epic wrote it" > $root/Engine/Source/notes.txt
             # As in get-source.sh
             [[ "$RUNNER_OS" != macOS ]] || find $root -type f -print0 | xargs -0 touch -t 202601010000
-            sleep 1; touch $root/.source-ready; sleep 1
+            "$(command -v python3 || command -v python)" engine/pieces.py mark $root; sleep 1
           done
           cat > $T/build.ps1 <<'EOF'
           param([string] $Root, [switch] $Fail)
@@ -61,11 +62,14 @@ jobs:
           exit 0
       - name: Carry the pieces to another folder
         run: |
+          echo "copied with its old date" > $T/one/Engine/old.dll; touch -t 202001010000 $T/one/Engine/old.dll
+          echo "changed by the build" > "$T/one/Engine/Source/notes.txt"; touch -t 202501010000 "$T/one/Engine/Source/notes.txt"
           bash engine/keep.sh pack $T/one $T/parcel
           bash engine/keep.sh unpack $T/parcel $T/two
           python="$(command -v python3 || command -v python)"
           list() { (cd "$1/Engine/Intermediate" && "$python" -c 'import os; [print(os.stat(p).st_mtime_ns, os.path.getsize(p), p) for p in sorted(os.path.join(d, f) for d, _, fs in os.walk(".") for f in fs)]'); }
           diff <(list $T/one) <(list $T/two) && echo "Every piece has kept its time."
+          grep -q "old date" $T/two/Engine/old.dll && grep -q "by the build" $T/two/Engine/Source/notes.txt || { echo "::error::A file that has an old date was left out."; exit 1; }
           pieces="$(list $T/two | wc -l)"; echo "PIECES=$pieces" >> "$GITHUB_ENV"
           (( pieces > 5 && pieces < 40 )) || { echo "::error::$pieces pieces is not half way."; exit 1; }
       - name: Finish there, without starting over

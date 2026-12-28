@@ -33,7 +33,7 @@ case "$1" in
     root="$2"; mkdir -p "$3"; parcel="$(cd "$3" && pwd)"
     cd "$root"
     if [[ -f .source-ready ]]; then
-      "$(command -v python3 || command -v python)" "$HERE/pieces.py" . "$LIST"
+      "$(command -v python3 || command -v python)" "$HERE/pieces.py" list . "$LIST"
     else
       find . \( -type f -o -type l \) ! -name "$LIST*" -print > "$LIST.new"
     fi
@@ -49,6 +49,12 @@ case "$1" in
     (cd "$parcel" && sha256sum --quiet -c contents.txt)
     cat "$parcel"/part.* | zstd -q -d | tar -xf -
     echo "$(date +%T) Unpacked $(wc -l < "$LIST") files."
+    # The first parcels went without the files that keep an old date, and Unreal's own build tools have
+    # many of them. Without these notes Unreal builds the tools again.
+    if [[ -d Engine/Binaries/DotNET/AutomationTool && ! -f Engine/Binaries/DotNET/AutomationTool/Microsoft.Extensions.Logging.Abstractions.dll ]]; then
+      echo "The build tools are not complete and will be built again."
+      rm -f Engine/Intermediate/Build/AutomationTool.dep.csv Engine/Intermediate/Build/UnrealBuildTool.dep.csv Engine/Intermediate/ScriptModules/*.json
+    fi
     ;;
   send)
     parcel="$2"; name="$3"
