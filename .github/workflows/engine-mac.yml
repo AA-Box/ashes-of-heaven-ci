@@ -102,7 +102,8 @@ jobs:
           $command = "$HOME/UE/Engine/Build/BatchFiles/RunUAT.sh BuildGraph -Script=Engine/Build/InstalledEngineBuild.xml '-Target=Make Installed Build Mac' -NoP4 " +
             "'-set:ExtraCompileArgsMac=-AllCores -DisableAdaptiveUnity' " +
             "-set:HostPlatformOnly=true -set:WithDDC=false -set:GameConfigurations=Shipping -set:BuiltDirectory=$HOME/UnrealEngine"
-          ./engine/limited.ps1 -Command $command -Minutes $minutes -Log $HOME/build.log -Root $HOME/UE
+          $without = $command.Replace('-AllCores', '-AllCores -NoUBA') # without the build accelerator
+          ./engine/limited.ps1 -Command $command -Otherwise $without -Minutes $minutes -Log $HOME/build.log -Root $HOME/UE
           $code = $LASTEXITCODE
           if ($code -eq 0) { 'state=finished' >> $env:GITHUB_OUTPUT }
           elseif ($code -eq 3) { 'state=unfinished' >> $env:GITHUB_OUTPUT }
@@ -115,6 +116,7 @@ jobs:
         run: |
           store=AA-Box/ashes-of-heaven-engine
           gh release view logs -R "$store" >/dev/null 2>&1 || gh release create logs -R "$store" --title logs --notes "What the builds printed." >/dev/null
+          [ -f "$HOME/build.log.running" ] && cat "$HOME/build.log.running" >> "$HOME/build.log"
           zstd -q -f "$HOME/build.log" -o "build-mac-$VERSION-$PART.log.zst"
           gh release upload logs "build-mac-$VERSION-$PART.log.zst" -R "$store" --clobber
       # After a failure too: once its cause is mended, the next part goes on from here.

@@ -42,7 +42,7 @@ jobs:
             [[ -z "$(find $root/Engine/Source -type f -newermt 2026-01-02)" ]] || { echo "::error::The source looks newer than the pieces of an earlier part."; exit 1; }
           done
           cat > $T/build.ps1 <<'EOF'
-          param([string] $Root, [switch] $Fail, [int] $Crashes)
+          param([string] $Root, [switch] $Fail, [int] $Crashes, [int] $Hangs)
           New-Item -ItemType Directory -Force "$Root/Engine/Intermediate" | Out-Null
           $made = 0
           foreach ($i in 1..40) {
@@ -53,6 +53,8 @@ jobs:
             "[$i/40] Compile file $i.cpp"
             if ($Fail -and $i -eq 5) { 'file 5.cpp(3): error C2065: something is wrong'; exit 6 }
             $before = @(Get-ChildItem "$Root/crash.*").Count
+            $before2 = @(Get-ChildItem "$Root/hang.*").Count
+            if ($i -eq 5 -and $before2 -lt $Hangs) { '' > "$Root/hang.$before2"; Start-Sleep 600 }
             if ($i -eq 5 -and $before -lt $Crashes) { '' > "$Root/crash.$before"; '   uba::ProcessImpl::ThreadRun() (in libUbaHost.dylib) + 13938'; exit 255 }
           }
           "made $made" > "$Root/made.txt"
@@ -109,6 +111,16 @@ jobs:
           $code = $LASTEXITCODE
           if ($code -ne 1 -or @($text -match 'accelerator crashed').Count -ne 2) { "::error::Expected 1 after too many crashes, got $code"; $text; exit 1 }
           'It does not, but too many do.'
+          exit 0
+      - name: A build that stands still is started again
+        shell: pwsh
+        run: |
+          $command = "pwsh -File $env:T/build.ps1 -Root $env:T/two -Hangs"
+          $text = ./engine/limited.ps1 -Command "$command 9" -Otherwise "$command 0" -Minutes 5 -StillMinutes 0.3 -Log $env:T/hang.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0 -or @($text -match 'stood still').Count -ne 2 -or @($text -match 'other command').Count -ne 1) { "::error::Expected 0 after standing still twice, got $code"; $text; exit 1 }
+          if (-not (Select-String -Path $env:T/hang.log.running -SimpleMatch 'build.ps1' -Quiet)) { '::error::It is not noted what was running.'; exit 1 }
+          'It is, and it is noted what was running.'
           exit 0
       - name: A build that fills the drive is stopped in time
         shell: pwsh

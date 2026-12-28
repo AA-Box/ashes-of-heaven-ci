@@ -1,8 +1,9 @@
 # Runs a build and stops it when its time is over. Shows how far it is, not what it prints: the log
 # of this repository is public. Ends with 0 when the build is finished, 3 when its time was over and
 # 1 when it failed. A drive that is nearly full counts as a failure, while there is still room to
-# put the pieces away. When Unreal's build accelerator crashes, which it does once in a few thousand
-# steps on a Mac, the build is started again and goes on from there.
+# put the pieces away. On a Mac, Unreal's build accelerator crashes or stands still once in a few
+# thousand steps: then the build is started again and goes on from there, from the second time on with
+# the other command, if there is one. Which programs were running is noted in the log.
 param(
   [Parameter(Mandatory)] [string] $Command,
   [Parameter(Mandatory)] [double] $Minutes,
@@ -10,13 +11,16 @@ param(
   [string] $Root = '',
   [double] $KeepFree = 6,
   [double] $EveryMinutes = 5,
-  [int] $Again = 5
+  [int] $Again = 5,
+  [string] $Otherwise = '',
+  [double] $StillMinutes = 30
 )
 $ErrorActionPreference = 'Stop'
 $end = (Get-Date).AddMinutes($Minutes)
 Remove-Item $Log -Force -ErrorAction SilentlyContinue
 function Start-Build {
   $script:from = @(Read-Log).Count
+  $script:size = -1
   if ($IsWindows) {
     $script:process = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"$Command >> `"$Log`" 2>&1`"" -PassThru -NoNewWindow
   } else {
@@ -49,7 +53,26 @@ function Get-FreeRoom {
   if (-not $IsWindows) { return [pscustomobject]@{ Name = 'disk'; Free = [IO.DriveInfo]::new('/').AvailableFreeSpace / 1GB } }
   Get-PSDrive C, D -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Free = $_.Free / 1GB } }
 }
+# Whether a compile step has printed nothing for a long time. Other steps, such as copying, may be quiet.
+function Test-Still {
+  $now = (Get-Item $Log -ErrorAction SilentlyContinue).Length
+  if ($now -ne $script:size) { $script:size = $now; $script:since = Get-Date; return $false }
+  if (((Get-Date) - $script:since).TotalMinutes -lt $StillMinutes) { return $false }
+  $step = @(Read-Log) | Select-String -Pattern '\*{4,} \[\d+/\d+\]|^\[\d+/\d+\]' | Select-Object -Last 1
+  return $step -and $step.Line -match 'Compile|Link|^\['
+}
+function Resume-Build {
+  $script:Again--
+  if ($Otherwise -and $script:tries++ -ge 1) { $script:Command = $Otherwise; 'It goes on with the other command.' }
+  "The build goes on, $($script:Again) more tries are left."
+  Start-Build
+}
 function Stop-Build {
+  $running = if ($IsWindows) {
+    Get-CimInstance Win32_Process | Sort-Object CreationDate |
+      ForEach-Object { '{0} {1} {2:HH:mm:ss} {3:N0} s {4:N0} MB {5}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate, (($_.KernelModeTime + $_.UserModeTime) / 1e7), ($_.WorkingSetSize / 1MB), $_.CommandLine }
+  } else { /bin/ps -axo pid,ppid,etime,time,rss,state,command }
+  Add-Content "$Log.running" (@("--- $(Get-Date -Format HH:mm:ss) ---") + $running) -ErrorAction SilentlyContinue
   if ($IsWindows) {
     taskkill /T /F /PID $process.Id | Out-Null
   } else {
@@ -71,6 +94,7 @@ function Remove-HalfWritten {
   }
 }
 
+$tries = 0
 Start-Build
 $next = (Get-Date).AddMinutes($EveryMinutes)
 while ($true) {
@@ -81,9 +105,8 @@ while ($true) {
     Remove-HalfWritten
     $lines = @(Read-Log) | Select-Object -Skip $from
     if ($Again -gt 0 -and ($lines -match 'libUbaHost|UbaHost\.dll')) {
-      $Again--
-      "Unreal's build accelerator crashed. The build goes on, $Again more tries are left."
-      Start-Build
+      "Unreal's build accelerator crashed."
+      Resume-Build
       continue
     }
     "::error::The build failed ($($process.ExitCode))."
@@ -102,6 +125,13 @@ while ($true) {
     "::error::Less than $KeepFree GB free, so the build was stopped."
     Stop-Build
     exit 1
+  }
+  if ($Again -gt 0 -and (Test-Still)) {
+    Show-Progress
+    "The build has stood still for $StillMinutes minutes."
+    Stop-Build
+    Resume-Build
+    continue
   }
   if ((Get-Date) -ge $next) { Show-Progress; $next = (Get-Date).AddMinutes($EveryMinutes) }
   Start-Sleep -Milliseconds 500
