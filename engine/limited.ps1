@@ -1,24 +1,30 @@
 # Runs a build and stops it when its time is over. Shows how far it is, not what it prints: the log
 # of this repository is public. Ends with 0 when the build is finished, 3 when its time was over and
 # 1 when it failed. A drive that is nearly full counts as a failure, while there is still room to
-# put the pieces away.
+# put the pieces away. When Unreal's build accelerator crashes, which it does once in a few thousand
+# steps on a Mac, the build is started again and goes on from there.
 param(
   [Parameter(Mandatory)] [string] $Command,
   [Parameter(Mandatory)] [double] $Minutes,
   [Parameter(Mandatory)] [string] $Log,
   [string] $Root = '',
   [double] $KeepFree = 6,
-  [double] $EveryMinutes = 5
+  [double] $EveryMinutes = 5,
+  [int] $Again = 5
 )
 $ErrorActionPreference = 'Stop'
 $end = (Get-Date).AddMinutes($Minutes)
-if ($IsWindows) {
-  $process = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"$Command > `"$Log`" 2>&1`"" -PassThru -NoNewWindow
-} else {
-  Set-Content "$Log.sh" "exec > '$Log' 2>&1`n$Command"
-  $process = Start-Process -FilePath /bin/bash -ArgumentList "$Log.sh" -PassThru
+Remove-Item $Log -Force -ErrorAction SilentlyContinue
+function Start-Build {
+  $script:from = @(Read-Log).Count
+  if ($IsWindows) {
+    $script:process = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"$Command >> `"$Log`" 2>&1`"" -PassThru -NoNewWindow
+  } else {
+    Set-Content "$Log.sh" "exec >> '$Log' 2>&1`n$Command"
+    $script:process = Start-Process -FilePath /bin/bash -ArgumentList "$Log.sh" -PassThru
+  }
+  $null = $process.Handle # without this the exit code is lost
 }
-$null = $process.Handle # without this the exit code is lost
 
 function Read-Log {
   if (-not (Test-Path $Log)) { return @() }
@@ -53,6 +59,9 @@ function Stop-Build {
     for ($i = 0; $i -lt $tree.Count; $i++) { if ($children[$tree[$i]]) { $tree += $children[$tree[$i]] } }
     /bin/kill -9 $tree 2>&1 | Out-Null
   }
+  Remove-HalfWritten
+}
+function Remove-HalfWritten {
   Start-Sleep -Seconds 5
   # A file that was being written just now may be only half there.
   if ($Root) {
@@ -62,8 +71,26 @@ function Stop-Build {
   }
 }
 
+Start-Build
 $next = (Get-Date).AddMinutes($EveryMinutes)
-while (-not $process.HasExited) {
+while ($true) {
+  if ($process.HasExited) {
+    $process.WaitForExit()
+    Show-Progress
+    if ($process.ExitCode -eq 0) { exit 0 }
+    Remove-HalfWritten
+    $lines = @(Read-Log) | Select-Object -Skip $from
+    if ($Again -gt 0 -and ($lines -match 'libUbaHost|UbaHost\.dll')) {
+      $Again--
+      "Unreal's build accelerator crashed. The build goes on, $Again more tries are left."
+      Start-Build
+      continue
+    }
+    "::error::The build failed ($($process.ExitCode))."
+    $lines | Select-String -Pattern '(error [A-Z]+\d+|\berror:|ERROR:|Unhandled exception)' | Select-Object -First 25 |
+      ForEach-Object { $_.Line.Trim().Substring(0, [Math]::Min(300, $_.Line.Trim().Length)) }
+    exit 1
+  }
   if ((Get-Date) -ge $end) {
     Show-Progress
     'The time is over. The next part goes on from here.'
@@ -79,12 +106,3 @@ while (-not $process.HasExited) {
   if ((Get-Date) -ge $next) { Show-Progress; $next = (Get-Date).AddMinutes($EveryMinutes) }
   Start-Sleep -Milliseconds 500
 }
-$process.WaitForExit()
-Show-Progress
-if ($process.ExitCode -ne 0) {
-  "::error::The build failed ($($process.ExitCode))."
-  Read-Log | Select-String -Pattern '(error [A-Z]+\d+|\berror:|ERROR:|Unhandled exception)' | Select-Object -First 25 |
-    ForEach-Object { $_.Line.Trim().Substring(0, [Math]::Min(300, $_.Line.Trim().Length)) }
-  exit 1
-}
-exit 0

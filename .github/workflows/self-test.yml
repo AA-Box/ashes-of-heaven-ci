@@ -42,7 +42,7 @@ jobs:
             [[ -z "$(find $root/Engine/Source -type f -newermt 2026-01-02)" ]] || { echo "::error::The source looks newer than the pieces of an earlier part."; exit 1; }
           done
           cat > $T/build.ps1 <<'EOF'
-          param([string] $Root, [switch] $Fail)
+          param([string] $Root, [switch] $Fail, [int] $Crashes)
           New-Item -ItemType Directory -Force "$Root/Engine/Intermediate" | Out-Null
           $made = 0
           foreach ($i in 1..40) {
@@ -52,6 +52,8 @@ jobs:
             if (-not $object -or $time -lt $source.LastWriteTimeUtc) { "made" > "$Root/Engine/Intermediate/file $i.obj"; $made++; Start-Sleep -Milliseconds 500 }
             "[$i/40] Compile file $i.cpp"
             if ($Fail -and $i -eq 5) { 'file 5.cpp(3): error C2065: something is wrong'; exit 6 }
+            $before = @(Get-ChildItem "$Root/crash.*").Count
+            if ($i -eq 5 -and $before -lt $Crashes) { '' > "$Root/crash.$before"; '   uba::ProcessImpl::ThreadRun() (in libUbaHost.dylib) + 13938'; exit 255 }
           }
           "made $made" > "$Root/made.txt"
           EOF
@@ -96,6 +98,17 @@ jobs:
           $code = $LASTEXITCODE
           if ($code -ne 1 -or -not ($text -match 'C2065')) { "::error::Expected 1 and the reason, got $code"; $text; exit 1 }
           'It does.'
+          exit 0
+      - name: A crash of the build accelerator does not end the build
+        shell: pwsh
+        run: |
+          $text = ./engine/limited.ps1 -Command "pwsh -File $env:T/build.ps1 -Root $env:T/two -Crashes 2" -Minutes 5 -Log $env:T/crash.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0 -or @($text -match 'accelerator crashed').Count -ne 2) { "::error::Expected 0 after two crashes, got $code"; $text; exit 1 }
+          $text = ./engine/limited.ps1 -Command "pwsh -File $env:T/build.ps1 -Root $env:T/two -Crashes 9" -Minutes 5 -Log $env:T/crash.log -Again 2
+          $code = $LASTEXITCODE
+          if ($code -ne 1 -or @($text -match 'accelerator crashed').Count -ne 2) { "::error::Expected 1 after too many crashes, got $code"; $text; exit 1 }
+          'It does not, but too many do.'
           exit 0
       - name: A build that fills the drive is stopped in time
         shell: pwsh
