@@ -39,6 +39,7 @@ jobs:
             # As in get-source.sh
             [[ "$RUNNER_OS" != macOS ]] || find $root -type f -print0 | xargs -0 touch -t 202601010000
             "$(command -v python3 || command -v python)" engine/pieces.py mark $root; sleep 1
+            [[ -z "$(find $root/Engine/Source -type f -newermt 2026-01-02)" ]] || { echo "::error::The source looks newer than the pieces of an earlier part."; exit 1; }
           done
           cat > $T/build.ps1 <<'EOF'
           param([string] $Root, [switch] $Fail)

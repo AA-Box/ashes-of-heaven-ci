@@ -26,9 +26,6 @@ if [[ "$(uname)" == Darwin ]]; then
   sed -i '' -e 's/Name="MacArchitectureArg" Value="[^"]*"/Name="MacArchitectureArg" Value="-architecture=x64"/' -e 's/-EnableDSYM/-nodebuginfo/' \
     -e '/Target="UnrealGame" Platform="Mac"/s/Arguments="-precompile/Arguments="-architecture=arm64 -precompile/' "$recipe"
   [[ "$(grep -c -- '-architecture=arm64 -precompile' "$recipe")" == 2 && "$(grep -c 'Value="-architecture=x64"' "$recipe")" == 1 ]] || { echo "::error::The recipe looks different in this version."; exit 1; }
-  # macOS gives a restored file its old date only. With an older date on the source, Unreal still sees
-  # that the pieces of earlier parts are newer.
-  find . -path ./.git -prune -o -type f -print0 | xargs -0 touch -t 202601010000
 else
   python "$HERE/dependencies.py" "$(cygpath -m "$ROOT")"
 fi

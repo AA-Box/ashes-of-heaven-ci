@@ -1,14 +1,20 @@
 """Tells what the build has made in a source folder, for keep.sh.
 
-Usage: pieces.py mark <folder>          notes every file of the source, before the build
+Usage: pieces.py mark <folder>          gives every file of the source an old date and notes it,
+                                        before the build
        pieces.py list <folder> <list>   lists every file that is new or has changed since then
 
 The date of a file alone does not tell: the build copies some files with the date they had.
+
+Unreal does a step again when a source file is newer than what the step has made. Each part fetches
+the source anew, so without an old date all of it would look newer than the work of the parts before.
+On Windows it was enough that the shared headers looked newer: everything that uses them was redone.
 """
 import os
 import sys
 
 NOTES = ".source-ready"
+OLD = 1767225600 * 10**9  # 1 January 2026, in nanoseconds
 LEAVE_OUT = {".git", "Engine/Saved", "LocalBuilds"}
 
 
@@ -32,6 +38,11 @@ def opened(path, mode):
 
 
 def mark(root):
+    for name, _ in files(root):
+        path = os.path.join(root, name)
+        if not os.path.islink(path):
+            os.chmod(path, os.stat(path).st_mode | 0o200)  # Windows refuses to date a read-only file
+            os.utime(path, ns=(OLD, OLD))
     notes = [f"{state} {name}\n" for name, state in files(root) if name != NOTES]
     with opened(os.path.join(root, NOTES), "w") as file:
         file.writelines(notes)
