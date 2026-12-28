@@ -25,7 +25,8 @@ processors.
 | `engine/squeeze.ps1` | makes room on a full Windows drive: big files of the build are stored compressed |
 | `engine/keep.sh` | puts the finished pieces into the private store and gets them back |
 | `engine/pieces.py` | tells what the build has made from what was there before |
-| `.github/workflows/self-test.yml` | tries the last two without the engine |
+| `.github/workflows/game.yml` | builds the game with a finished engine, makes its installer and tries that |
+| `.github/workflows/self-test.yml` | tries these scripts without the engine |
 
 ## The token
 
