@@ -1,7 +1,7 @@
 name: Why is a step done again
 
-# Goes on from the pieces of a part for a few minutes and keeps Unreal's own logs, which say why it
-# does a step that was done before. It changes nothing in the store except the logs.
+# Takes the pieces of a part and lets Unreal say which steps of the first stage it would do again, and
+# why, without doing them. The answer is kept with the private logs; nothing else in the store changes.
 #
 # Never add a pull_request trigger: the token must stay out of reach of other people's code.
 run-name: Look at part ${{ inputs.part }} for ${{ inputs.system }}
@@ -56,30 +56,41 @@ jobs:
           bash engine/get-source.sh "$VERSION" "$ROOT"
           bash engine/keep.sh fetch "$NAME-$VERSION-$PART" "$RUNNER_TEMP/parcel"
           bash engine/keep.sh unpack "$RUNNER_TEMP/parcel" "$ROOT"
-      - name: Go on for a few minutes
-        shell: pwsh
+      - name: Ask Unreal
+        env:
+          SYSTEM: ${{ inputs.system }}
         run: |
-          # The same commands as in engine.yml and engine-mac.yml, only with more to read.
-          if ($IsWindows) {
-            $log = 'D:\look.log'
-            $command = 'D:\UE\Engine\Build\BatchFiles\RunUAT.bat BuildGraph -Script=Engine/Build/InstalledEngineBuild.xml "-Target=Make Installed Build Win64" -NoP4 ' +
-              '"-set:ExtraCompileArgs=-nodebuginfo -AllCores -DisableAdaptiveUnity -VeryVerbose" ' +
-              '-set:HostPlatformOnly=true -set:WithDDC=false -set:GameConfigurations=Shipping -set:WithWin64NoPCH=false -set:Use2022Toolchain=true -set:BuiltDirectory=C:/UnrealEngine'
-          } else {
-            $log = "$HOME/look.log"
-            $command = "$HOME/UE/Engine/Build/BatchFiles/RunUAT.sh BuildGraph -Script=Engine/Build/InstalledEngineBuild.xml '-Target=Make Installed Build Mac' -NoP4 " +
-              "'-set:ExtraCompileArgsMac=-AllCores -DisableAdaptiveUnity -VeryVerbose' " +
-              "-set:HostPlatformOnly=true -set:WithDDC=false -set:GameConfigurations=Shipping -set:BuiltDirectory=$HOME/UnrealEngine"
-          }
-          ./engine/limited.ps1 -Command $command -Minutes 14 -Log $log
-          exit 0
-      - name: Keep the logs, privately
+          cd "$ROOT"; mkdir -p "$ROOT-look"; look="$(cd "$ROOT-look" && pwd)"
+          small() { find Engine/Intermediate/Build -type f \( -name '*.h' -o -name '*.rsp' -o -name 'PCH.*.cpp' -o -name 'SharedPCH.*.cpp' \) -path '*/Development/*' | sort | tar -cf - -T -; }
+          small > "$look/before.tar"
+          touch "$look/start"; sleep 2
+          # The same calls as in the build, see its log. The dates of files on Windows are the ones that count.
+          if [[ "$SYSTEM" == windows ]]; then
+            {
+              printf 'call D:\\UE\\Engine\\Build\\BatchFiles\\RunUBT.bat'
+              printf ' "-Target=%s -Manifest=D:\\UE\\Engine\\Intermediate\\Build\\Manifest-%s.xml -precompile%s -nodebuginfo -AllCores -DisableAdaptiveUnity  -2022"' \
+                "UnrealEditor Win64 DebugGame" "1-UnrealEditor-Win64-DebugGame" " -allmodules" \
+                "UnrealEditor Win64 Development" "2-UnrealEditor-Win64-Development" " -allmodules" \
+                "LiveLinkHub Win64 Development" "3-LiveLinkHub-Win64-Development" ""
+              printf ' -VeryVerbose -WriteOutdatedActions=D:\\UE-look\\outdated.json -log=D:\\UE-look\\why.txt\r\n'
+            } > /d/why.cmd
+            cat /d/why.cmd
+            timeout 1200 cmd //c 'D:\why.cmd' > "$look/screen.txt" 2>&1 || echo "Ended with $?."
+          else
+            targets=()
+            for target in "UnrealEditor Mac DebugGame|1-UnrealEditor-Mac-DebugGame| -allmodules" "UnrealEditor Mac Development|2-UnrealEditor-Mac-Development| -allmodules" "LiveLinkHub Mac Development|3-LiveLinkHub-Mac-Development|"; do
+              IFS='|' read -r name manifest all <<< "$target"
+              targets+=("-Target=$name -Manifest=$ROOT/Engine/Intermediate/Build/Manifest-$manifest.xml -precompile -nodebuginfo -AllCores -DisableAdaptiveUnity$all -architecture=x64")
+            done
+            Engine/Build/BatchFiles/RunUBT.sh "${targets[@]}" -VeryVerbose "-WriteOutdatedActions=$look/outdated.json" "-log=$look/why.txt" > "$look/screen.txt" 2>&1 || echo "Ended with $?."
+          fi
+          find . -path ./.git -prune -o -type f -newer "$look/start" -print > "$look/written.txt"
+          small > "$look/after.tar"
+          echo "Unreal rewrote $(wc -l < "$look/written.txt") files. Its reasons, counted:"
+          grep -ohE "is newer than the last execution|was produced by outdated attributes|Produced item .* doesn't exist|Prerequisite .* doesn't exist|Dependency .* doesn't exist|Missing dependency list file" "$look/why.txt" | sed -E "s/(item|Prerequisite|Dependency) .* doesn't/\1 doesn't/" | sort | uniq -c || true
+      - name: Keep the answer, privately
         env:
           GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
         run: |
-          mkdir look && cp "$(dirname "$ROOT")/look.log" look/
-          for folder in Engine/Programs/AutomationTool/Saved/Logs Engine/Programs/UnrealBuildTool; do
-            [[ ! -d "$ROOT/$folder" ]] || find "$ROOT/$folder" -type f \( -name '*.txt' -o -name '*.json' \) -exec cp {} look/ \;
-          done
-          tar -cf - look | zstd -q > "look-${{ inputs.system }}-$PART.tar.zst"
+          tar -cf - -C "$ROOT-look" . | zstd -q > "look-${{ inputs.system }}-$PART.tar.zst"
           gh release upload logs "look-${{ inputs.system }}-$PART.tar.zst" -R AA-Box/ashes-of-heaven-engine --clobber
