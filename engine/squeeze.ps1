@@ -8,6 +8,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot((Resolve-Path $Root).Path))
 $options = [IO.EnumerationOptions]@{ RecurseSubdirectories = $true; IgnoreInaccessible = $true; AttributesToSkip = 'ReparsePoint' }
+# The part of Windows that does this looks after C: only, until it is told to look after others too.
+fltmc.exe attach Wof $drive.Name.Substring(0, 2) *> $null
 foreach ($kind in '*.pch', '*.lib', '*.obj') {
   if ($drive.AvailableFreeSpace / 1GB -ge $Enough) { break }
   $before = $drive.AvailableFreeSpace
@@ -22,7 +24,10 @@ foreach ($kind in '*.pch', '*.lib', '*.obj') {
     if ($size -gt 200MB -or $group.Count -ge 50) { $groups += , $group; $group = @(); $size = 0 }
   }
   if ($group) { $groups += , $group }
-  $groups | ForEach-Object -ThrottleLimit 4 -Parallel { compact.exe /c /a /i /q /exe:xpress8k $_ *> $null }
+  $groups | ForEach-Object -ThrottleLimit 4 -Parallel {
+    # Where the better way does not work, the older one does.
+    if ((compact.exe /c /a /i /exe:xpress8k $_ 2>&1) -match '\[ERR\]') { compact.exe /c /a /i $_ *> $null }
+  }
   foreach ($path in $dates.Keys) {
     if ([IO.File]::GetLastWriteTimeUtc($path) -ne $dates[$path]) { [IO.File]::SetLastWriteTimeUtc($path, $dates[$path]) }
   }
