@@ -112,13 +112,23 @@ jobs:
           [ -f /d/build.log.running ] && cat /d/build.log.running >> /d/build.log
           zstd -q -f /d/build.log -o "build-$VERSION-$PART.log.zst"
           gh release upload logs "build-$VERSION-$PART.log.zst" -R "$store" --clobber
-      # After a failure too: once its cause is mended, the next part goes on from here.
-      - name: Put the pieces away
-        if: steps.build.outputs.state == 'unfinished' || steps.build.outputs.state == 'failed'
+      - name: Put the finished engine away
+        id: finish
+        if: steps.build.outputs.state == 'finished'
         env:
           GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
         run: |
-          rm -rf /c/UnrealEngine
+          bash engine/finish.sh /d/UE /c/UnrealEngine/Windows /c/parcel "engine-$VERSION"
+          bash engine/keep.sh forget "unfinished-$VERSION-$((PART - 1))"
+          echo "::notice::Unreal Engine $VERSION for Windows is ready."
+      # After a failure too: once its cause is mended, the next part goes on from here.
+      - name: Put the pieces away
+        if: ${{ !cancelled() && (steps.build.outputs.state == 'unfinished' || steps.build.outputs.state == 'failed' || steps.finish.outcome == 'failure') }}
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          [[ -f /d/UE/.source-ready ]] || { echo "::error::The source is gone, there is nothing to keep."; exit 1; }
+          rm -rf /c/UnrealEngine /c/parcel
           bash engine/keep.sh pack /d/UE /c/parcel
           bash engine/keep.sh send /c/parcel "unfinished-$VERSION-$PART"
           bash engine/keep.sh forget "unfinished-$VERSION-$((PART - 1))"
@@ -129,18 +139,6 @@ jobs:
         run: |
           (( PART < LAST_PART )) || { echo "::error::Not finished after $PART parts."; exit 1; }
           gh workflow run engine.yml -R "$GITHUB_REPOSITORY" --ref main -f version="$VERSION" -f part="$((PART + 1))"
-      - name: Put the finished engine away
-        if: steps.build.outputs.state == 'finished'
-        env:
-          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
-        run: |
-          rm -rf /d/UE
-          # Only for looking into a crash of the engine itself, and half of its size.
-          find /c/UnrealEngine/Windows -name '*.pdb' -delete
-          bash engine/keep.sh pack /c/UnrealEngine/Windows /d/parcel
-          bash engine/keep.sh send /d/parcel "engine-$VERSION"
-          bash engine/keep.sh forget "unfinished-$VERSION-$((PART - 1))"
-          echo "::notice::Unreal Engine $VERSION for Windows is ready."
       - name: Say that it failed
         if: steps.build.outputs.state == 'failed'
         run: |

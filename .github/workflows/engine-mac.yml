@@ -119,13 +119,23 @@ jobs:
           [ -f "$HOME/build.log.running" ] && cat "$HOME/build.log.running" >> "$HOME/build.log"
           zstd -q -f "$HOME/build.log" -o "build-mac-$VERSION-$PART.log.zst"
           gh release upload logs "build-mac-$VERSION-$PART.log.zst" -R "$store" --clobber
-      # After a failure too: once its cause is mended, the next part goes on from here.
-      - name: Put the pieces away
-        if: steps.build.outputs.state == 'unfinished' || steps.build.outputs.state == 'failed'
+      - name: Put the finished engine away
+        id: finish
+        if: steps.build.outputs.state == 'finished'
         env:
           GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
         run: |
-          rm -rf "$HOME/UnrealEngine"
+          bash engine/finish.sh "$HOME/UE" "$HOME/UnrealEngine/Mac" "$HOME/parcel" "engine-mac-$VERSION"
+          bash engine/keep.sh forget "unfinished-mac-$VERSION-$((PART - 1))"
+          echo "::notice::Unreal Engine $VERSION for Mac is ready."
+      # After a failure too: once its cause is mended, the next part goes on from here.
+      - name: Put the pieces away
+        if: ${{ !cancelled() && (steps.build.outputs.state == 'unfinished' || steps.build.outputs.state == 'failed' || steps.finish.outcome == 'failure') }}
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          [[ -f "$HOME/UE"/.source-ready ]] || { echo "::error::The source is gone, there is nothing to keep."; exit 1; }
+          rm -rf "$HOME/UnrealEngine" "$HOME/parcel"
           bash engine/keep.sh pack "$HOME/UE" "$HOME/parcel"
           bash engine/keep.sh send "$HOME/parcel" "unfinished-mac-$VERSION-$PART"
           bash engine/keep.sh forget "unfinished-mac-$VERSION-$((PART - 1))"
@@ -136,16 +146,6 @@ jobs:
         run: |
           (( PART < LAST_PART )) || { echo "::error::Not finished after $PART parts."; exit 1; }
           gh workflow run engine-mac.yml -R "$GITHUB_REPOSITORY" --ref main -f version="$VERSION" -f part="$((PART + 1))"
-      - name: Put the finished engine away
-        if: steps.build.outputs.state == 'finished'
-        env:
-          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
-        run: |
-          rm -rf "$HOME/UE"
-          bash engine/keep.sh pack "$HOME/UnrealEngine/Mac" "$HOME/parcel"
-          bash engine/keep.sh send "$HOME/parcel" "engine-mac-$VERSION"
-          bash engine/keep.sh forget "unfinished-mac-$VERSION-$((PART - 1))"
-          echo "::notice::Unreal Engine $VERSION for Mac is ready."
       - name: Say that it failed
         if: steps.build.outputs.state == 'failed'
         run: |

@@ -20,7 +20,7 @@ again() { # again <command...>: a hiccup of the network must not cost five hours
   local try
   for try in 1 2 3 4 5; do
     "$@" && return 0
-    sleep $((try * 15))
+    sleep $((try * ${PAUSE:-15}))
   done
   return 1
 }

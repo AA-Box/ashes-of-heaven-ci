@@ -93,6 +93,53 @@ jobs:
           [[ "$n" == 40 ]] || { echo "::error::$n of 40 pieces are in it."; exit 1; }
           mkdir -p "$T/plain/sub folder"; echo x > "$T/plain/sub folder/a.txt"
           bash engine/keep.sh pack $T/plain $T/parcel3 && bash engine/keep.sh unpack $T/parcel3 $T/plain2 && diff -r $T/plain $T/plain2
+      - name: The finished engine arrives, whatever still runs in the source
+        run: |
+          # A stand-in for the private store: a folder.
+          mkdir -p $T/bin $T/store $T/engine/Engine/Binaries
+          cat > $T/bin/gh <<'EOF'
+          #!/usr/bin/env bash
+          case "$2" in
+            create) mkdir -p "$STORE_FOLDER/$3" ;;
+            view) [[ -d "$STORE_FOLDER/$3" ]] && ls "$STORE_FOLDER/$3" ;;
+            upload) [[ -z "${BROKEN:-}" ]] && cp "$4" "$STORE_FOLDER/$3/" ;;
+          esac
+          EOF
+          chmod +x $T/bin/gh
+          export PATH="$(cd $T/bin && pwd):$PATH" STORE_FOLDER="$(cd $T/store && pwd)" PAUSE=0
+          [[ "$(command -v gh)" == */try/bin/gh ]] || { echo "::error::This is the real gh."; exit 1; }
+          echo editor > "$T/engine/Engine/Binaries/the editor.exe"; echo big > $T/engine/Engine/Binaries/editor.pdb
+          # Like the helpers of Unreal that still sat in its folder when it was to be deleted.
+          for root in $T/two $T/held; do
+            mkdir -p $root/Engine/Binaries/DotNet
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cp /c/Windows/System32/PING.EXE $root/Engine/Binaries/DotNet/dotnet.exe
+              (cd $root/Engine/Binaries/DotNet && ./dotnet.exe -n 900 127.0.0.1 >/dev/null 2>&1 &)
+            else
+              (cd $root/Engine/Binaries/DotNet && sleep 900 >/dev/null 2>&1 &)
+            fi
+          done
+          sleep 3
+          if rm -rf $T/held; then
+            [[ "$RUNNER_OS" != Windows ]] || { echo "::error::The stand-in does not hold on to its folder, so this proves nothing."; exit 1; }
+          fi
+
+          echo "-- The store does not answer"
+          if SPARE=0 BROKEN=1 bash engine/finish.sh $T/two $T/engine $T/parcel4 engine-broken; then echo "::error::It says that a broken store is fine."; exit 1; fi
+          [[ -f $T/two/.source-ready ]] || { echo "::error::The pieces are gone although the engine was not saved."; exit 1; }
+          echo "-- Enough room"
+          SPARE=0 bash engine/finish.sh $T/two $T/engine $T/parcel4 engine-roomy
+          [[ -f $T/two/.source-ready ]] || { echo "::error::The source went without need."; exit 1; }
+          echo "-- Too little room"
+          cp -rp $T/two $T/three
+          SPARE=100000 bash engine/finish.sh $T/two $T/engine $T/parcel4 engine-tight
+          [[ ! -f $T/two/.source-ready ]] || { echo "::error::The source is still there."; exit 1; }
+          mkdir -p $T/two && cp -rp $T/three/. $T/two/ # for the steps after this one
+          for name in engine-roomy engine-tight; do
+            bash engine/keep.sh unpack $T/store/$name $T/back-$name
+            [[ "$(cat "$T/back-$name/Engine/Binaries/the editor.exe")" == editor && ! -f $T/back-$name/Engine/Binaries/editor.pdb ]] || { echo "::error::$name is not the engine."; exit 1; }
+          done
+          echo "The engine arrived both times."
       - name: A build that fails says why
         shell: pwsh
         run: |
