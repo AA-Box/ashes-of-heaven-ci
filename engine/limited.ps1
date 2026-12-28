@@ -104,7 +104,7 @@ while ($true) {
     if ($process.ExitCode -eq 0) { exit 0 }
     Remove-HalfWritten
     $lines = @(Read-Log) | Select-Object -Skip $from
-    if ($Again -gt 0 -and ($lines -match 'libUbaHost|UbaHost\.dll')) {
+    if ($Again -gt 0 -and ($lines -match '\(in libUba|Uba(Host|Detours)\.dll|NO MESSAGES RECEIVED BEFORE EXIT')) {
       "Unreal's build accelerator crashed."
       Resume-Build
       continue

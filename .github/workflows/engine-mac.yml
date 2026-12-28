@@ -97,13 +97,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # No debug data: it would not be kept anyway, and it filled the drive.
+          # No debug data: it would not be kept anyway, and it filled the drive. And not inside of the
+          # build accelerator (-NoUBA): compilers crashed in it, and then the build stood still.
           $minutes = $env:MINUTES - ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $env:STARTED) / 60
           $command = "$HOME/UE/Engine/Build/BatchFiles/RunUAT.sh BuildGraph -Script=Engine/Build/InstalledEngineBuild.xml '-Target=Make Installed Build Mac' -NoP4 " +
-            "'-set:ExtraCompileArgsMac=-AllCores -DisableAdaptiveUnity' " +
+            "'-set:ExtraCompileArgsMac=-AllCores -NoUBA -DisableAdaptiveUnity' " +
             "-set:HostPlatformOnly=true -set:WithDDC=false -set:GameConfigurations=Shipping -set:BuiltDirectory=$HOME/UnrealEngine"
-          $without = $command.Replace('-AllCores', '-AllCores -NoUBA') # without the build accelerator
-          ./engine/limited.ps1 -Command $command -Otherwise $without -Minutes $minutes -Log $HOME/build.log -Root $HOME/UE
+          ./engine/limited.ps1 -Command $command -Minutes $minutes -Log $HOME/build.log -Root $HOME/UE
           $code = $LASTEXITCODE
           if ($code -eq 0) { 'state=finished' >> $env:GITHUB_OUTPUT }
           elseif ($code -eq 3) { 'state=unfinished' >> $env:GITHUB_OUTPUT }
