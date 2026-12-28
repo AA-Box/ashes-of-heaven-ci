@@ -1,0 +1,85 @@
+name: Why is a step done again
+
+# Goes on from the pieces of a part for a few minutes and keeps Unreal's own logs, which say why it
+# does a step that was done before. It changes nothing in the store except the logs.
+#
+# Never add a pull_request trigger: the token must stay out of reach of other people's code.
+run-name: Look at part ${{ inputs.part }} for ${{ inputs.system }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Tag of Epic's source
+        type: string
+        default: 5.8.4-release
+      system:
+        description: Which engine
+        type: choice
+        options: [windows, mac]
+      part:
+        description: The part whose pieces are used
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  PART: ${{ inputs.part }}
+  XCODE: 26.1.1
+
+jobs:
+  look:
+    runs-on: ${{ inputs.system == 'mac' && 'macos-15-intel' || 'windows-2022' }}
+    environment: engine
+    timeout-minutes: 90
+    env:
+      ROOT: ${{ inputs.system == 'mac' && '/Users/runner/UE' || '/d/UE' }}
+      NAME: ${{ inputs.system == 'mac' && 'unfinished-mac' || 'unfinished' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Get the machine ready
+        if: runner.os == 'macOS'
+        run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app"
+      - name: Fetch the source and the pieces
+        env:
+          ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          [[ "$VERSION" =~ ^5\.[0-9]+\.[0-9]+-release$ && "$PART" =~ ^[0-9]+$ ]] || { echo "::error::Not a version and a part."; exit 1; }
+          bash engine/get-source.sh "$VERSION" "$ROOT"
+          bash engine/keep.sh fetch "$NAME-$VERSION-$PART" "$RUNNER_TEMP/parcel"
+          bash engine/keep.sh unpack "$RUNNER_TEMP/parcel" "$ROOT"
+      - name: Go on for a few minutes
+        shell: pwsh
+        run: |
+          # The same commands as in engine.yml and engine-mac.yml, only with more to read.
+          if ($IsWindows) {
+            $log = 'D:\look.log'
+            $command = 'D:\UE\Engine\Build\BatchFiles\RunUAT.bat BuildGraph -Script=Engine/Build/InstalledEngineBuild.xml "-Target=Make Installed Build Win64" -NoP4 ' +
+              '"-set:ExtraCompileArgs=-nodebuginfo -AllCores -DisableAdaptiveUnity -VeryVerbose" ' +
+              '-set:HostPlatformOnly=true -set:WithDDC=false -set:GameConfigurations=Shipping -set:WithWin64NoPCH=false -set:Use2022Toolchain=true -set:BuiltDirectory=C:/UnrealEngine'
+          } else {
+            $log = "$HOME/look.log"
+            $command = "$HOME/UE/Engine/Build/BatchFiles/RunUAT.sh BuildGraph -Script=Engine/Build/InstalledEngineBuild.xml '-Target=Make Installed Build Mac' -NoP4 " +
+              "'-set:ExtraCompileArgsMac=-AllCores -DisableAdaptiveUnity -VeryVerbose' " +
+              "-set:HostPlatformOnly=true -set:WithDDC=false -set:GameConfigurations=Shipping -set:BuiltDirectory=$HOME/UnrealEngine"
+          }
+          ./engine/limited.ps1 -Command $command -Minutes 14 -Log $log
+          exit 0
+      - name: Keep the logs, privately
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          mkdir look && cp "$(dirname "$ROOT")/look.log" look/
+          for folder in Engine/Programs/AutomationTool/Saved/Logs Engine/Programs/UnrealBuildTool; do
+            [[ ! -d "$ROOT/$folder" ]] || find "$ROOT/$folder" -type f \( -name '*.txt' -o -name '*.json' \) -exec cp {} look/ \;
+          done
+          tar -cf - look | zstd -q > "look-${{ inputs.system }}-$PART.tar.zst"
+          gh release upload logs "look-${{ inputs.system }}-$PART.tar.zst" -R AA-Box/ashes-of-heaven-engine --clobber
