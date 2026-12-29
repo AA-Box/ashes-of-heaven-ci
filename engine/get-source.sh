@@ -30,3 +30,13 @@ else
   python "$HERE/dependencies.py" "$(cygpath -m "$ROOT")"
 fi
 "$(command -v python3 || command -v python)" "$HERE/pieces.py" mark .
+
+if [[ "$(uname)" == Darwin ]]; then
+  # A bug that crashes every tool on the virtual Macs of GitHub: where the name of the graphics card is
+  # a string, Unreal releases it although it does not own it.
+  file=Engine/Source/Runtime/Core/Private/Mac/MacPlatformMisc.cpp
+  [[ "$(grep -c 'CFRelease(Model);' "$file")" == 1 ]] || { echo "::error::$file looks different in this version."; exit 1; }
+  sed -i '' '/CFRelease(Model);/d' "$file"
+  # Newer than what was made without the change, and the same in every part, so that it is compiled once.
+  TZ=UTC touch -t 202612290500 "$file"
+fi

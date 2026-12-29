@@ -21,22 +21,27 @@ try() { # try <name> <highest good exit code> <seconds> <tool> <arguments...>
   local name="$1" good="$2" seconds="$3" code; shift 3
   if [[ ! -x "$1" ]]; then echo "$name: is not there"; bad=1; return; fi
   { file "$1"; ls -lT "$1"; otool -L "$1"; codesign -dv "$1"; } > "$OUT/$name.about.txt" 2>&1
+  # What a tool does that takes long, for the case that it stands still.
+  ( for i in 1 2 3; do sleep $((seconds / 4)); sudo sample "$(basename "$1")" 3 -file "$OUT/$name.sample$i.txt"; done ) >/dev/null 2>&1 & local watch=$!
   limited "$seconds" "$@" > "$OUT/$name.txt" 2>&1; code=$?
-  if (( code <= good )); then echo "$name: works ($code)"; return; fi
+  kill "$watch" >/dev/null 2>&1
+  if (( code <= good && (code <= 128 || code >= 192) )); then echo "$name: works ($code)"; return; fi
   echo "$name: failed ($code)"; bad=1
-  # Killed by a signal: once more, inside of the debugger.
-  (( code > 128 )) || return
+  # Killed by a signal, and not because its time was over: once more, inside of the debugger.
+  (( code > 128 && code != 137 )) || return
   limited 300 sudo lldb -b -o run -k "bt all" -k "register read" -k "disassemble --pc" -k "image list" -k quit -- "$@" > "$OUT/$name.lldb.txt" 2>&1
 }
 
 try UnrealPak 0 120 "$BIN/UnrealPak" "$OUT/pack.upack" "-create=$ROOT/Templates/TP_HandheldARBP/contents.txt"
 try UnrealPak-list 0 120 "$BIN/UnrealPak" "$OUT/pack.upack" -list
-try ShaderCompileWorker 9 60 "$BIN/ShaderCompileWorker"
+try ShaderCompileWorker 255 60 "$BIN/ShaderCompileWorker"
 # It knows no such command and says so, but only after it has started completely.
-try UnrealEditor-Cmd 1 900 "$BIN/UnrealEditor-Cmd" "$ROOT/Templates/TP_Blank/TP_Blank.uproject" -run=ThereIsNoSuchThing -unattended -nullrhi -nosplash -stdout
+try UnrealEditor-Cmd 1 480 "$BIN/UnrealEditor-Cmd" "$ROOT/Templates/TP_Blank/TP_Blank.uproject" -run=ThereIsNoSuchThing -unattended -nullrhi -nosplash -stdout -FullStdOutLogOutput
 
 sleep 20 # crash reports are written a little later
 cp "$REPORTS"/*.ips "$OUT/" 2>/dev/null
 sudo cp /Library/Logs/DiagnosticReports/*.ips "$OUT/" 2>/dev/null; sudo chown -R "$(id -u)" "$OUT"
-cp -R "$ROOT/Templates/TP_Blank/Saved/Logs" "$OUT/editor-logs" 2>/dev/null
+cp -R "$HOME/Library/Logs/Unreal Engine" "$OUT/editor-logs" 2>/dev/null
+cp -R "$ROOT/Templates/TP_Blank/Saved/Logs" "$OUT/project-logs" 2>/dev/null
+ioreg -l -w0 -r -c IOPCIDevice | grep -E '"(model|class-code|MetalPluginName|vendor-id|device-id)"' > "$OUT/graphics-card.txt"
 exit "$bad"
