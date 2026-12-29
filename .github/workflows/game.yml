@@ -194,6 +194,15 @@ jobs:
           bash engine/keep.sh unpack "$HOME/parcel" "$HOME/UnrealEngine"
           rm -rf "$HOME/parcel"
           df -h / | awk '{ print $1, $4 " free" }'
+      # A tool that does not start would otherwise cost hours. What they print stays private.
+      - name: See that the engine's tools start
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          bash engine/try-tools.sh "$HOME/UnrealEngine" "$RUNNER_TEMP/tools" && worked=yes || worked=no
+          tar -cf - -C "$RUNNER_TEMP/tools" . | zstd -q > tools-mac-game.tar.zst
+          gh release upload logs tools-mac-game.tar.zst -R AA-Box/ashes-of-heaven-engine --clobber
+          [[ "$worked" == yes ]] || { echo "::error::A tool of the engine does not start."; exit 1; }
       - name: Restore derived data
         uses: actions/cache/restore@v4
         with:

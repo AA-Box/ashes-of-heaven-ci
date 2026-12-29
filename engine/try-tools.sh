@@ -2,7 +2,7 @@
 set -uo pipefail
 
 # Starts the tools of a Mac engine that are needed to pack a game, and notes where one that crashes
-# was at that moment. Usage: try-tools.sh <engine> <output folder>
+# was at that moment. Usage: try-tools.sh <engine or its source folder> <output folder>
 # The public log only gets whether each tool works. The rest goes to the output folder.
 ROOT="$1"; mkdir -p "$2"; OUT="$(cd "$2" && pwd)"; BIN="$ROOT/Engine/Binaries/Mac"
 REPORTS="$HOME/Library/Logs/DiagnosticReports"
@@ -32,11 +32,13 @@ try() { # try <name> <highest good exit code> <seconds> <tool> <arguments...>
   limited 300 sudo lldb -b -o run -k "bt all" -k "register read" -k "disassemble --pc" -k "image list" -k quit -- "$@" > "$OUT/$name.lldb.txt" 2>&1
 }
 
-try UnrealPak 0 120 "$BIN/UnrealPak" "$OUT/pack.upack" "-create=$ROOT/Templates/TP_HandheldARBP/contents.txt"
-try UnrealPak-list 0 120 "$BIN/UnrealPak" "$OUT/pack.upack" -list
+echo "\"$ROOT/Engine/Build/Build.version\" \"../../../Engine/Build/Build.version\"" > "$OUT/contents.txt"
+try UnrealPak 0 120 "$BIN/UnrealPak" "$OUT/pack.pak" "-create=$OUT/contents.txt"
+try UnrealPak-list 0 120 "$BIN/UnrealPak" "$OUT/pack.pak" -list
 try ShaderCompileWorker 255 60 "$BIN/ShaderCompileWorker"
-# It knows no such command and says so, but only after it has started completely.
-try UnrealEditor-Cmd 1 480 "$BIN/UnrealEditor-Cmd" "$ROOT/Templates/TP_Blank/TP_Blank.uproject" -run=ThereIsNoSuchThing -unattended -nullrhi -nosplash -stdout -FullStdOutLogOutput
+# It knows no such command and says so, but only after it has started completely. Without the last
+# switch it asks with a window whether to run on such a weak Mac, and nobody answers.
+try UnrealEditor-Cmd 1 480 "$BIN/UnrealEditor-Cmd" "$ROOT/Templates/TP_Blank/TP_Blank.uproject" -run=ThereIsNoSuchThing -unattended -nullrhi -nosplash -stdout -FullStdOutLogOutput -skipminspeccheck
 
 sleep 20 # crash reports are written a little later
 cp "$REPORTS"/*.ips "$OUT/" 2>/dev/null
