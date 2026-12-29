@@ -19,9 +19,14 @@ on:
         description: Version of the engine
         type: string
         default: 5.8.4-release
+      run:
+        description: Try the installer of this earlier run again, without building
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: game-${{ inputs.system }}
@@ -36,7 +41,7 @@ env:
 jobs:
   windows:
     name: Build it for Windows
-    if: inputs.system == 'windows'
+    if: inputs.system == 'windows' && inputs.run == ''
     runs-on: windows-2022
     environment: engine
     timeout-minutes: 358
@@ -93,14 +98,20 @@ jobs:
           if-no-files-found: error
       - name: Check that no asset was left out of the game
         run: python /d/game/Scripts/ci/check-packaged-assets.py "$PACKAGE"
+      # They are on two drives, and an artifact can only hold files of one.
+      - name: Collect the logs
+        if: always()
+        run: |
+          mkdir -p logs/game logs/tool
+          cp -r /d/game/Saved/Logs/. logs/game || true
+          cp -r "$APPDATA/Unreal Engine/AutomationTool/Logs/." logs/tool || true
       - name: Upload the logs
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: windows-logs
-          path: |
-            D:\game\Saved\Logs
-            ~\AppData\Roaming\Unreal Engine\AutomationTool\Logs
+          path: logs
           retention-days: 3
           if-no-files-found: warn
       - name: Stop the derived data server
@@ -116,6 +127,7 @@ jobs:
   windows-try:
     name: Install and start it on Windows
     needs: windows
+    if: ${{ !cancelled() && inputs.system == 'windows' && (needs.windows.result == 'success' || inputs.run != '') }}
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -129,6 +141,8 @@ jobs:
         with:
           name: windows-installer
           path: installer
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Install the game twice, start it and remove it
         shell: pwsh
         run: Scripts/ci/Try-WindowsInstaller.ps1 "installer/AshesOfHeaven-$env:NUMBER-Windows.exe" report
@@ -142,7 +156,7 @@ jobs:
 
   mac:
     name: Build it for Mac
-    if: inputs.system == 'mac'
+    if: inputs.system == 'mac' && inputs.run == ''
     # The engine's tools are for Intel processors, the game is for Apple's.
     runs-on: macos-15-intel
     environment: engine
@@ -209,6 +223,7 @@ jobs:
         run: python3 "$HOME/game/Scripts/ci/check-packaged-assets.py" "$HOME/game/Builds/macOS/AshesOfHeaven.app/Contents/UE"
       - name: Upload the logs
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: mac-logs
@@ -230,6 +245,7 @@ jobs:
   mac-try:
     name: Copy it to Applications and start it on a Mac
     needs: mac
+    if: ${{ !cancelled() && inputs.system == 'mac' && (needs.mac.result == 'success' || inputs.run != '') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -243,6 +259,8 @@ jobs:
         with:
           name: mac-installer
           path: installer
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Copy the game out of the image, start it and remove it
         run: bash Scripts/ci/try-mac-installer.sh "installer/AshesOfHeaven-$NUMBER-Mac.dmg" report
       - uses: actions/upload-artifact@v4
