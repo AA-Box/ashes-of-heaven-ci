@@ -41,10 +41,15 @@ jobs:
         run: |
           [[ "$VERSION" =~ ^5\.[0-9]+\.[0-9]+-release$ && "$PART" =~ ^[0-9]+$ ]] || { echo "::error::Not a version and a part."; exit 1; }
           sudo xcode-select -s "/Applications/Xcode_$XCODE.app"
+          # The source and the pieces need more room than there is.
+          sudo rm -rf /Library/Developer/CoreSimulator "$HOME/Library/Android" & clearing=$!
+          for app in /Applications/Xcode_*.app; do [[ "$(readlink -f "$app")" == "$(readlink -f "/Applications/Xcode_$XCODE.app")" ]] || sudo rm -rf "$app"; done
           bash engine/keep.sh fetch "unfinished-mac-$VERSION-$PART" "$RUNNER_TEMP/parcel" & fetching=$!
           bash engine/get-source.sh "$VERSION" "$HOME/UE"
-          wait "$fetching"
+          wait "$clearing" "$fetching"
           bash engine/keep.sh unpack "$RUNNER_TEMP/parcel" "$HOME/UE"
+          rm -rf "$RUNNER_TEMP/parcel"
+          df -h / | awk '{ print $1, $4 " free" }'
       - name: Start the tools
         run: bash engine/try-tools.sh "$HOME/UE" "$RUNNER_TEMP/tools"
       - name: Keep what they printed, privately
