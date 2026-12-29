@@ -1,0 +1,56 @@
+name: Try the tools of the Mac engine
+
+# Takes the pieces of a part and starts the tools that a game is packed with. What they print is kept
+# with the private logs; nothing else in the store changes.
+#
+# Never add a pull_request trigger: the token must stay out of reach of other people's code.
+run-name: Try the Mac tools of part ${{ inputs.part }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Tag of Epic's source
+        type: string
+        default: 5.8.4-release
+      part:
+        description: The part whose pieces are used
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  PART: ${{ inputs.part }}
+  XCODE: 26.1.1
+
+jobs:
+  try:
+    runs-on: macos-15-intel
+    environment: engine
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch the source and the pieces
+        env:
+          ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          [[ "$VERSION" =~ ^5\.[0-9]+\.[0-9]+-release$ && "$PART" =~ ^[0-9]+$ ]] || { echo "::error::Not a version and a part."; exit 1; }
+          sudo xcode-select -s "/Applications/Xcode_$XCODE.app"
+          bash engine/keep.sh fetch "unfinished-mac-$VERSION-$PART" "$RUNNER_TEMP/parcel" & fetching=$!
+          bash engine/get-source.sh "$VERSION" "$HOME/UE"
+          wait "$fetching"
+          bash engine/keep.sh unpack "$RUNNER_TEMP/parcel" "$HOME/UE"
+      - name: Start the tools
+        run: bash engine/try-tools.sh "$HOME/UE" "$RUNNER_TEMP/tools"
+      - name: Keep what they printed, privately
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          tar -cf - -C "$RUNNER_TEMP/tools" . | zstd -q > "tools-mac-$PART.tar.zst"
+          gh release upload logs "tools-mac-$PART.tar.zst" -R AA-Box/ashes-of-heaven-engine --clobber
